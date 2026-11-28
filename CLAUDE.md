@@ -125,8 +125,8 @@ The `stand` clip is him standing on his hind legs (the model's reading of "stand
   are free). Test it with a real refund after launch. ~1 h, no AI cost.
 - Windows version: STARTED Nov 21 for the owner's brother's test. app/main.js runs on Windows (PowerShell unzip, colour
   tray icon, hidden menu bar); an unsigned portable .exe built here (no Wine needed) is at `/download/windows` (R2
-  `Desktop-Sidekicks-Windows.exe`, not linked on the site). Real-PC test passed (owner's brother, Nov 28: head tracking, menu, tricks, tray). Left: NSIS installer + exe icon built on
-  Windows (Wine crashes in the container), code signing, then turn on the site's PC option + Windows download.
+  `Desktop-Sidekicks-Windows.exe`, not linked on the site). Real-PC test passed (owner's brother, Nov 28: head tracking, menu, tricks, tray). The .exe has the Desktop Sidekicks icon (Nov 28: afterPack hook
+  app/scripts/win-icon.js uses resedit, no Wine). Left: NSIS installer (needs Windows / Wine), code signing.
   Nov 22: site made Mac AND Windows inclusive (owner: friends test the PC app; revert the PR if not ready). The order
   form KEEPS the "Your computer" choice (Mac / Windows PC, pre-selected from the browser; owner: a Windows user should be
   able to pick Windows), saved as order.json `platform`; the "is ready" email links /download?os=<platform> (+ the
