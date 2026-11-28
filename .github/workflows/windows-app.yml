@@ -25,7 +25,8 @@ jobs:
       - run: npm ci
       - run: npm run sync
       - name: Build installer and portable app
-        run: npx electron-builder --win nsis portable --x64 --publish never -c.portable.artifactName=Desktop-Sidekicks-Windows.${ext}
+        shell: bash   # PowerShell splits the -c.portable... option at the dot and expands ${ext}
+        run: npx electron-builder --win nsis portable --x64 --publish never '-c.portable.artifactName=Desktop-Sidekicks-Windows.${ext}'
       - name: Publish to the windows-app release
         shell: bash
         env:
