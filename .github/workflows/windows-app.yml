@@ -1,0 +1,36 @@
+# Builds the Desktop Sidekicks Windows app on a real Windows machine (GitHub's free Windows runner):
+# the NSIS installer needs Windows (or Wine, which crashes in the cloud container) to make its uninstaller.
+# Results go to the GitHub release "windows-app" (Desktop-Sidekicks-Setup.exe + the portable .exe); Claude then
+# copies the installer to R2 as Desktop-Sidekicks-Windows.exe, which desktopsidekicks.com/download/windows serves.
+# Runs by hand (Actions tab -> Windows app -> Run workflow) and whenever the app or the player changes on main.
+name: Windows app
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['app/**', 'petgen/engine/**', '.github/workflows/windows-app.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm run sync
+      - name: Build installer and portable app
+        run: npx electron-builder --win nsis portable --x64 --publish never -c.portable.artifactName=Desktop-Sidekicks-Windows.${ext}
+      - name: Publish to the windows-app release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view windows-app >/dev/null 2>&1 || gh release create windows-app --title "Windows app (latest build)" --notes "Built by the Windows app workflow from main." --prerelease
+          gh release upload windows-app dist/Desktop-Sidekicks-Setup.exe dist/Desktop-Sidekicks-Windows.exe --clobber
+          gh release edit windows-app --notes "Built from ${GITHUB_SHA} on $(date -u +%Y-%m-%dT%H:%MZ)."
