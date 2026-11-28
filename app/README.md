@@ -28,8 +28,11 @@ Set `SIDEKICKS_SITE=http://localhost:8788` to point it at a local site.
 The same app runs on Windows. Differences in `main.js`: pets unzip with PowerShell's `Expand-Archive`, the tray uses
 the colour icon (`tray-win.png`; left-click opens the menu) and the "Add your pet" window hides its menu bar.
 
-- `npm run dist:win`: NSIS installer `dist/Desktop-Sidekicks-Setup.exe`. Build it on Windows (or a GitHub Actions
-  windows runner): on Linux electron-builder needs Wine, which crashes in the cloud container.
+- The installer (`dist/Desktop-Sidekicks-Setup.exe`, one click: installs for the user, Start menu + desktop shortcuts,
+  opens the app) is built on GitHub's Windows runner by `.github/workflows/windows-app.yml` (on every change to `app/` or
+  the player on main, or by hand from the Actions tab) and published to the GitHub release `windows-app`; the installer
+  is then copied to R2 as `Desktop-Sidekicks-Windows.exe`. On Linux it can't be built: NSIS needs Wine for the
+  uninstaller, and Wine crashes in the cloud container.
 - What the testers have now (built on Linux): the **portable** app, one unsigned .exe with no installer:
   `npx electron-builder --win portable --x64 -c.win.signAndEditExecutable=false -c.portable.artifactName='Desktop-Sidekicks-Windows.${ext}'`
   (run `npm run sync` first). The Desktop Sidekicks icon and file details (name, version) are written into the app's
