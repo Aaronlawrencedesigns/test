@@ -39,4 +39,5 @@ the colour icon (`tray-win.png`; left-click opens the menu) and the "Add your pe
   .exe by the afterPack hook `scripts/win-icon.js` (resedit, plain JavaScript: no Wine or rcedit needed); the outer
   portable .exe gets the icon from `build/icon.ico`. Windows SmartScreen still asks "More info -> Run anyway" because
   it isn't signed.
-- Hosted at `/download/windows` (R2 `Desktop-Sidekicks-Windows.exe`); /download sends Windows visitors there.
+- `/download/windows` serves the installer (R2 `Desktop-Sidekicks-Windows.exe`, copied from the `windows-app` release);
+  the portable .exe is kept as R2 `Desktop-Sidekicks-Windows-Portable.exe`. /download sends Windows visitors there.
