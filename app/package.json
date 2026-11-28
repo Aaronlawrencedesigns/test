@@ -15,7 +15,9 @@
   "license": "UNLICENSED",
   "devDependencies": {
     "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "pe-library": "^1.0.1",
+    "resedit": "^2.0.3"
   },
   "build": {
     "appId": "com.desktopsidekicks.app",
@@ -69,7 +71,7 @@
           ]
         }
       ],
-      "icon": "build/icon-256.png",
+      "icon": "build/icon.ico",
       "artifactName": "Desktop-Sidekicks-Setup.${ext}"
     },
     "nsis": {
@@ -79,6 +81,7 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Desktop Sidekicks",
       "runAfterFinish": true
-    }
+    },
+    "afterPack": "scripts/win-icon.js"
   }
 }
