@@ -125,7 +125,7 @@ The `stand` clip is him standing on his hind legs (the model's reading of "stand
   are free). Test it with a real refund after launch. ~1 h, no AI cost.
 - Windows version: STARTED Nov 21 for the owner's brother's test. app/main.js runs on Windows (PowerShell unzip, colour
   tray icon, hidden menu bar); an unsigned portable .exe built here (no Wine needed) is at `/download/windows` (R2
-  `Desktop-Sidekicks-Windows.exe`, not linked on the site). Left: real-PC test, NSIS installer + exe icon built on
+  `Desktop-Sidekicks-Windows.exe`, not linked on the site). Real-PC test passed (owner's brother, Nov 28: head tracking, menu, tricks, tray). Left: NSIS installer + exe icon built on
   Windows (Wine crashes in the container), code signing, then turn on the site's PC option + Windows download.
   Nov 22: site made Mac AND Windows inclusive (owner: friends test the PC app; revert the PR if not ready). The order
   form KEEPS the "Your computer" choice (Mac / Windows PC, pre-selected from the browser; owner: a Windows user should be
@@ -144,7 +144,8 @@ The `stand` clip is him standing on his hind legs (the model's reading of "stand
    main; desktopsidekicks.com). Create-your-pet form → `functions/api/order.js` saves photos to the
    private R2 bucket `desktopsidekicks-orders` and opens Stripe Checkout ($22) → Stripe webhook
    (`functions/api/stripe-webhook.js`) marks it paid, writes `queue/paid/<id>`, emails a confirmation
-   (Postmark, from hello@desktopsidekicks.com). Stripe is still in TEST mode (sandbox key).
+   (Postmark, from hello@desktopsidekicks.com). Stripe is LIVE (Bella's order, Nov 24, went through live checkout).
+   Stripe's VAT ID task came from Scalapay (a Stripe bug on US individual accounts); the owner is asking Stripe to disable Scalapay.
 2. **Worker** (`petgen/worker.py`, DigitalOcean droplet `sidekicks-worker` 64.225.116.98, systemd
    `sidekicks-worker`, settings `/etc/sidekicks.env`, setup `petgen/deploy/setup.sh`, pulls main on
    restart) makes the pet, uploads `pet.zip` + report, gives it a pet code (`codes/<CODE>`), emails
