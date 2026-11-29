@@ -121,8 +121,9 @@ class Job:
             json.dump(picks, open(f'{self.work}/picks.json', 'w'), indent=1)
 
     def hq(self, key):
-        """Is this clip made with Seedance 2.5 (girls' belly-sensitive clips; angled girls' wake_up too)?"""
-        return self.sex == 'female' and (key in plan.HQ_CLIPS_FEMALE or
+        """Is this clip made with Seedance 2.5 (girls' belly-sensitive clips; angled girls' wake_up too)?
+        Not for cats: a cat's belly shows no male anatomy, so 2.0 Mini is enough (owner, Nov 29)."""
+        return self.sex == 'female' and self.species != 'cat' and (key in plan.HQ_CLIPS_FEMALE or
                                          (self.sit_style == 'angled' and key in plan.HQ_CLIPS_ANGLED))
 
     def bowed_before(self):
