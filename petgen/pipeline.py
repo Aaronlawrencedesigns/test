@@ -179,7 +179,10 @@ class Job:
             prompt = prompt + plan.retry_hint(self.hints.get(key))
         hq = self.hq(key)
         prompt, sfx = self._owner_redo(base, prompt)
-        key = f'{key}@{self._content_tag(self.fill(prompt, video=True, attempt=attempt), kfs)}' + ('hq' if hq else '') + sfx
+        tag = f'{key}@{self._content_tag(self.fill(prompt, video=True, attempt=attempt), kfs)}'
+        key = tag + ('hq' if hq else '') + sfx
+        if not hq and base in plan.HQ_BEFORE and self.sex == 'female' and os.path.exists(self._gen_path(tag + 'hq' + sfx, attempt, 'mp4')):
+            key = tag + 'hq' + sfx     # made with Seedance 2.5 before the switch: keep it (a re-make doesn't pay again)
         if first == 'kf_sleep_end':
             key += 'u2'   # (made before the stale-upload fix: those clips started from the wrong image)
         p = self._gen_path(key, attempt, 'mp4')
@@ -588,7 +591,7 @@ class Job:
             src = self.gen_video(key, prompt, first, last, seconds, attempt)
             frames, stats = media.decode_keyed(src, low=opts.get('low', False), wide=opts.get('wide', False))
             tinted = 0
-            if self.hq(key) and 'sit' in self.still:
+            if (self.hq(key) or 'hq' in os.path.basename(src).split('@')[-1]) and 'sit' in self.still:
                 # Seedance 2.5's green cast, removed BEFORE a resting pose is taken from the clip (Tess, Nov 20:
                 # her lying pose came from the untinted last frame, so lying / sleeping / getting up looked green)
                 frames, tinted = media.match_tint(frames, self.still['sit'])
