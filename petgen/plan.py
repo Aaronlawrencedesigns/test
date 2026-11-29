@@ -299,7 +299,10 @@ PRICE_VIDEO_PER_SECOND = 0.08
 # draws male parts whatever the prompt says. About 3-5x the price, so only these clips use it.
 # lie_down + get_up added Nov 19: 2.0 Mini drew male parts on Chewie lying down (her lie pose is lie_down's
 # last frame) and standing side-on while getting up; patches can't follow that much movement (~+$1.25 per girl)
-HQ_CLIPS_FEMALE = {'stand', 'lie_down', 'get_up'}   # (+ 'poop' while it was made)
+HQ_CLIPS_FEMALE = {'lie_down', 'get_up'}   # (+ 'poop' while it was made)
+# 'stand' left Nov 29 (owner): girl dogs always do the play bow now, which faces the camera with the belly hidden, so
+# it's tried on 2.0 Mini (~$0.56/try vs $1.40). Pets whose bow was already made with 2.5 keep it (HQ_BEFORE).
+HQ_BEFORE = {'stand'}
 # angled girls: 2.0 Mini ignored the angled end pose for wake_up (Baja, Nov 24: 2 tries, both ended front-on with an
 # invented white chest patch); 2.5 landed get_up in it. ~$0.80/try vs $0.40.
 HQ_CLIPS_ANGLED = {'wake_up'}
