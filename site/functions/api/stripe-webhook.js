@@ -1,6 +1,8 @@
-// POST /api/stripe-webhook  (Stripe sends checkout.session.completed here)
+// POST /api/stripe-webhook  (Stripe sends checkout.session.completed and charge.refunded here)
 // Marks the order paid, queues it for the pet-making worker and emails a confirmation.
-import { json, validId, getOrder, putOrder, verifyStripeSignature, sendEmail, confirmationEmail, stripeFee } from '../../lib/orders.js';
+// A refund (full or partial) is saved on the order (refunded_cents) for the owner's orders page; the pet code
+// keeps working (owner's call, Nov 21).
+import { json, validId, getOrder, putOrder, verifyStripeSignature, sendEmail, confirmationEmail, stripeFee, stripeGet } from '../../lib/orders.js';
 
 export async function onRequestPost({ request, env, waitUntil }) {
   const raw = await request.text();
@@ -8,6 +10,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
     return json({ error: 'bad signature' }, 400);
   }
   const event = JSON.parse(raw);
+  if (event.type === 'charge.refunded') return refunded(env, event.data.object);
   if (event.type !== 'checkout.session.completed' && event.type !== 'checkout.session.async_payment_succeeded') {
     return json({ ignored: event.type });
   }
@@ -39,4 +42,22 @@ export async function onRequestPost({ request, env, waitUntil }) {
     .catch(() => {});
   waitUntil ? waitUntil(fee) : await fee;
   return json({ ok: true });
+}
+
+// charge.refunded: Stripe sends the charge with its running refund total (amount_refunded, cumulative), so
+// repeated / partial refunds just overwrite the total (idempotent).
+export async function refunded(env, charge) {
+  let id = charge.metadata?.order_id;
+  if (!validId(id) && charge.payment_intent) {   // older charges: the order id is on the payment
+    const pi = await stripeGet(env, `payment_intents/${encodeURIComponent(charge.payment_intent)}`);
+    id = pi?.metadata?.order_id;
+  }
+  if (!validId(id)) return json({ ignored: 'refund without an order id' });
+  const order = await getOrder(env, id);
+  if (!order) return json({ error: 'unknown order' }, 404);
+  order.refunded_cents = charge.amount_refunded || 0;
+  order.refunded_full = !!charge.refunded;
+  order.refunded_at = order.refunded_at || new Date().toISOString();
+  await putOrder(env, order);
+  return json({ ok: true, refunded_cents: order.refunded_cents });
 }

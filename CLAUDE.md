@@ -119,10 +119,10 @@ More tricks (stretch, roll over, head tilt), sound.
 The `stand` clip is him standing on his hind legs (the model's reading of "stand up").
 
 ## Post-launch list (owner's, Nov 21)
-- Refunds: Stripe refunds aren't seen by the site yet (orders page keeps showing $20 paid, the pet code keeps working).
-  Handle `charge.refunded` in `site/functions/api/stripe-webhook.js` (mark refunded, $0 on /admin/orders). Keep the
-  pet code working (owner's call: it costs ~nothing, a pet.zip is ~12 MB in R2 at $0.015/GB-month and R2 downloads
-  are free). Test it with a real refund after launch. ~1 h, no AI cost.
+- Refunds (done Nov 30): the webhook handles `charge.refunded` (`refunded()` in site/functions/api/stripe-webhook.js;
+  order id from charge metadata, else the payment intent's): saves `refunded_cents` / `refunded_full` / `refunded_at`.
+  /admin/orders shows status 'refunded' / 'part refunded' and Paid = what was kept (Stripe keeps its fee). The pet code
+  keeps working (owner's call). The Stripe webhook endpoint must be subscribed to `charge.refunded` (Stripe dashboard).
 - Windows version: STARTED Nov 21 for the owner's brother's test. app/main.js runs on Windows (PowerShell unzip, colour
   tray icon, hidden menu bar); an unsigned portable .exe built here (no Wine needed) is at `/download/windows` (R2
   `Desktop-Sidekicks-Windows.exe`, not linked on the site). Real-PC test passed (owner's brother, Nov 28: head tracking, menu, tricks, tray). The .exe has the Desktop Sidekicks icon (Nov 28: afterPack hook
@@ -293,7 +293,8 @@ the droplet's /etc/sidekicks.env, and this cloud environment's network secrets. 
 - Send-backs stick and picks are remembered (Nov 22): Job(redo_history=...) makes every part keep the version from the
   LAST round it was sent back in (round 3 = wiggle only had reverted Baja's round-2 sitting fix), and with_retries saves
   the try it kept in work/picks.json (keyed by item + redo round) so a later run reuses it instead of re-judging (the
-  vision checks aren't consistent).
+  vision checks aren't consistent). If the remembered try had to be made NEW (its prompt / model / keyframes changed, e.g. the cat
+  re-run Nov 29) and has problems, it's judged again with normal retries (`self._tl.generated`).
 - Re-makes stay cheap: the girls' belly clean-up of the sitting keyframe is skipped when the pet already has videos
   and the sitting pose wasn't sent back (changing the keyframe would remake every video); a girl whose last run fell
   back to the play bow (previous manifest label) goes straight to the bow on a Stand re-make.

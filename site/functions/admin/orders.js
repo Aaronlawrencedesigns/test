@@ -23,13 +23,15 @@ async function allOrders(env) {
 }
 
 export function row(o) {
-  const paid = o.status !== 'awaiting_payment' ? (o.amount_total ?? 0) : 0;
+  const charged = o.status !== 'awaiting_payment' ? (o.amount_total ?? 0) : 0;
+  const refunded = Math.min(charged, o.refunded_cents || 0);
+  const paid = charged - refunded;                     // what we kept: a refund takes the money back...
   const feeExact = Number.isFinite(o.stripe_fee_cents);
-  const fee = feeExact ? o.stripe_fee_cents : estFee(paid);
+  const fee = feeExact ? o.stripe_fee_cents : estFee(charged);   // ...but Stripe keeps its fee
   const ai = Math.round(100 * (o.ai_cost_total_usd ?? o.ai_cost_usd ?? 0));
   return {
     date: (o.paid_at || o.created_at || '').slice(0, 10), id: o.id || '', pet: o.pet_name || '', email: o.email || '',
-    species: o.species || '', sex: o.sex || '', status: o.status || '', live: o.livemode ? 'live' : 'test',
+    species: o.species || '', sex: o.sex || '', status: refunded ? (refunded >= charged ? 'refunded' : 'part refunded') : (o.status || ''), live: o.livemode ? 'live' : 'test',
     paid, fee, feeExact, ai, profit: paid - fee - ai,
   };
 }
@@ -218,7 +220,7 @@ th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;white
 th{font-weight:600;color:var(--muted)}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .pos{color:var(--good)}.neg{color:var(--bad)}.est{color:var(--muted)}code{font-size:12px}</style></head><body>
 <h1>Orders</h1>
-<div class="muted">Signed in as ${esc(who)}. Grey Stripe fees are estimates (2.9% + 30¢); AI cost is our estimate of GPTProto spend, re-makes included. Team orders with the 100%-off code show $0 paid.</div>
+<div class="muted">Signed in as ${esc(who)}. Grey Stripe fees are estimates (2.9% + 30¢); AI cost is our estimate of GPTProto spend, re-makes included. Team orders with the 100%-off code show $0 paid. Refunded orders show what was kept (Stripe keeps its fee).</div>
 <div class="bar"><a href="${esc(link({ format: 'csv' }))}">⬇ Download CSV</a>
 <select aria-label="Month" onchange="location.search=this.value"><option value="${esc(link({ month: '' }))}">All months</option>${months.map((m) => `<option value="${esc(link({ month: m }))}"${m === month ? ' selected' : ''}>${m}</option>`).join('')}</select>
 <a href="${esc(link({ all: all ? '' : '1' }))}">${all ? 'Hide unpaid checkouts' : 'Show unpaid checkouts'}</a>
