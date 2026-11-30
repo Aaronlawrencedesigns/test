@@ -56,6 +56,7 @@ class Job:
         self.budget = float(os.environ.get('PETGEN_BUDGET', '10'))
         self._log = log
         self.lock = threading.Lock()
+        self._tl = threading.local()   # .generated: did this thread's last step pay for something new?
         self.upload_lock = threading.Lock()
         self.work = f'{self.out}/work'
         self.gen = f'{self.work}/gen'
@@ -165,6 +166,7 @@ class Job:
             self.log(f'image  {key}: using the picked sitting image')
             return p
         self.log(f'image  {key} (try {attempt})')
+        self._tl.generated = True
         self.provider.image(key if attempt == 1 else f'{key}__{attempt}', self.fill(prompt), refs, p)
         with self.lock:
             self.cost['images'] += 1
@@ -190,6 +192,7 @@ class Job:
             with self.lock: self.cost['cached'] += 1
             return p
         self.log(f'clip   {key} (try {attempt})')
+        self._tl.generated = True
         self.provider.video(key if attempt == 1 else f'{key}__{attempt}', self.fill(prompt, video=True, attempt=attempt), self.url(first),
                             self.url(last) if last else None, seconds, p, hq=hq)
         with self.lock:
@@ -226,10 +229,15 @@ class Job:
         picked = self._picks().get(pick_key)
         if picked:
             try:
+                self._tl.generated = False
                 res, problems, metrics = fn(picked)
-                self.record(item, picked, problems, {**(metrics or {}), 'kept_from_last_run': True})
-                self.final_problems[item] = problems
-                return res
+                if not self._tl.generated or not problems:
+                    self.record(item, picked, problems, {**(metrics or {}), 'kept_from_last_run': not self._tl.generated})
+                    self.final_problems[item] = problems
+                    return res
+                # the remembered try is a NEW clip (its prompt / model / keyframes changed, e.g. cats moved off
+                # Seedance 2.5, Nov 29): judge it like any other, so a failing one gets its normal retries
+                self.log(f'       {item}: remembered try {picked} was made new and has problems: judging again')
             except ProviderUnavailable:
                 raise
             except Exception as e:  # noqa: BLE001 - the remembered try is gone: judge again
