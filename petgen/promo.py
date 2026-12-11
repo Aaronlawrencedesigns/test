@@ -457,10 +457,13 @@ class Line:
         self.dur = len(audio) / SR if audio is not None else max(1.4, len(text) / 15.0)
         self.t = 0.0
         words = self.caption.split()
-        weights = [len(w) + 2 for w in words]
+        weights = [len(w.strip('*')) + 2 for w in words]
         tot, acc = sum(weights), 0
-        self.words = []
-        for w, wt in zip(words, weights):
+        self.words, self.stress = [], set()
+        for i, (w, wt) in enumerate(zip(words, weights)):
+            if w.startswith('*') and w.rstrip(',.!?').endswith('*'):      # *word* = always highlighted
+                self.stress.add(i)
+                w = w.replace('*', '')
             self.words.append((w, acc / tot * self.dur * 0.94))
             acc += wt
 
@@ -497,7 +500,8 @@ def word_caption(im, line, t, y, size=76):
             if lt >= wt - 0.02:
                 pop = ease_out((lt - wt + 0.02) / 0.16)
                 yy = 20 + r * lh + (1 - pop) * 18
-                col = (255, 210, 94, 255) if i == current and lt < line.dur + 0.05 else (255, 255, 255, 255)
+                col = (255, 210, 94, 255) if (i == current and lt < line.dur + 0.05) or i in line.stress \
+                    else (255, 255, 255, 255)
                 ld.text((x, yy), words[i][0], font=f, fill=col, stroke_width=7, stroke_fill=(20, 16, 30, 255))
             x += ww + space
     if out_a < 1:
@@ -577,7 +581,7 @@ def catmull(keys, t):
     return keys[-1][1:]
 
 
-def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music=True, log=print, short=False, hue=0):
+def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music=True, log=print, short=False, hue=0, work=False):
     """short: intro, mouse tracking, the trick, "This can be your pet", call to action (no nap, ~15 s)"""
     pet = Pet(pet_src)
     name = name or pet.m.get('name') or 'My pet'
@@ -597,7 +601,12 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
 
     # narration beats (spoken text, caption text)
     beats = {
-        'hook': (f'Meet {name}. {pr["He"]} lives on my desktop now.', None),
+        # "my dog" stressed: capitals make the v3 voice lean on it; *words* stay yellow in the caption
+        'hook': (f'This is MY DOG, {name}. {pr["He"]} lives on my desktop now.',
+                 f'This is *my* *{"cat" if species == "cat" else "dog"},* {name}. {pr["He"]} lives on my desktop now.')
+                if species != 'cat' else
+                (f'This is MY CAT, {name}. {pr["He"]} lives on my desktop now.',
+                 f'This is *my* *cat,* {name}. {pr["He"]} lives on my desktop now.'),
         'follow': (f'{pr["He"]} follows my mouse, everywhere.', None),
         'trick': (f'Give {pr["him"]} a treat, and {pr["he"]} gobbles it up.' if feed else
                   f'Give {pr["him"]} a click, and {pr["he"]} does tricks.', None),
@@ -610,7 +619,8 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
         beats.pop('trick')
     if short:
         beats.pop('nap', None)
-        beats.pop('work')
+        if not work:
+            beats.pop('work')
         sleepy = False
     if len(tricks) > 1 and tricks[1] in TRICK_SAY:
         beats['trick2'] = (f'And {pr["he"]} {TRICK_SAY[tricks[1]]}!', None)
@@ -642,7 +652,7 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
         t_pick = t_tray + 0.9
         t_drop = t_pick + 0.9
         clicks.append(t_pick)
-        segs.append(('eat', t_drop + 1.15, pet.clip_len('eat') / 1.1))
+        segs.append(('eat', t_drop, pet.clip_len('eat') / 1.1))   # he starts eating the moment it lands
         t_trick = segs[0][1]
     for c in ([] if feed else tricks):
         ln = pet.clip_len(c) / TRICK_SPEED
@@ -697,7 +707,7 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
     if feed:
         keys = [(0.0, 560, 1050), (0.25 * f1, 230, 330), (0.5 * f1, 880, 300), (0.75 * f1, 300, 1450),
                 (f1, 520, 700), (t_pick, fxs[0] + 8, fy + 8), (t_drop, mx + 8, my + 8),
-                (t_drop + 1.15, mx + 8, my + 8), (t_drop + 2.0, 380, 520), (t_rest, 360, 560)]
+                (t_drop + 0.85, mx + 8, my + 8), (t_drop + 1.7, 380, 520), (t_rest, 360, 560)]
 
     def emoji(ch, size):
         if ('emoji', ch, size) not in memo:
@@ -710,14 +720,14 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
         return memo[('emoji', ch, size)]
 
     rng = np.random.default_rng(7)
-    crumbs = [(t_drop + b * 0.4, rng.uniform(-260, 260), rng.uniform(-420, -120), CRUMBS[j % 3], rng.uniform(7, 13))
+    crumbs = [(t_drop + b * 0.28, rng.uniform(-260, 260), rng.uniform(-420, -120), CRUMBS[j % 3], rng.uniform(7, 13))
               for b in range(3) for j in range(9)] if feed else []
 
     def feed_layer(frame, t, cx, cy):
         """tray, the dragged treat, bites and crumbs"""
         if not feed or t < t_tray or t > t_drop + 2.0:
             return
-        a = ease((t - t_tray) / 0.25) * (1 - ease((t - t_drop - 1.15) / 0.3))
+        a = ease((t - t_tray) / 0.25) * (1 - ease((t - t_drop - 0.85) / 0.3))
         if a > 0.01:
             tray = frame.copy()
             frosted(tray, (int(fxs[0] - 66), int(ty0), int(fxs[-1] + 66), int(ty0 + 120)), 44,
@@ -730,11 +740,11 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
                 tray.alpha_composite(e, (int(fxs[i] - e.width / 2), int(fy - e.height / 2)))
             frame.paste(Image.blend(frame, tray, a))
         if t >= t_pick:                     # the doughnut: in the hand, then at the mouth, bitten 3 times
-            n = sum(1 for b in range(3) if t >= t_drop + b * 0.4)
-            if t < t_drop + 1.15:
+            n = sum(1 for b in range(3) if t >= t_drop + b * 0.28)
+            if t < t_drop + 0.85:
                 size = int(104 * (1 - 0.27 * n))
                 x, y = (cx - 8, cy - 8) if t < t_drop else (mx, my)
-                if n and t - (t_drop + (n - 1) * 0.4) < 0.12:
+                if n and t - (t_drop + (n - 1) * 0.28) < 0.1:
                     x += 6                  # a little jolt on each bite
                 e = emoji(FOODS[0], max(8, size))
                 frame.alpha_composite(e, (int(x - e.width / 2), int(y - e.height / 2)))
@@ -962,8 +972,9 @@ if __name__ == '__main__':
     ap.add_argument('--sex', choices=['male', 'female'])
     ap.add_argument('--no-voice', action='store_true')
     ap.add_argument('--short', action='store_true', help='intro, tracking, trick, pitch, call to action (no nap)')
+    ap.add_argument('--work', action='store_true', help='with --short: keep "Bring your pet to work, every day"')
     ap.add_argument('--hue', type=int, default=0, help='turn the wallpaper colour by this many degrees')
     ap.add_argument('--no-music', action='store_true')
     a = ap.parse_args()
     print(render(a.pet, a.out, a.trick, a.name, a.sex, narrate=not a.no_voice, music=not a.no_music,
-                 short=a.short, hue=a.hue))
+                 short=a.short, hue=a.hue, work=a.work))
