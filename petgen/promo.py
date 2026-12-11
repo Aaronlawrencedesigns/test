@@ -22,7 +22,7 @@ FONTS = os.path.join(HERE, 'fonts')
 ASSETS = os.path.join(HERE, 'promo_assets')
 SITE = 'desktopsidekicks.com'
 P = 1000                        # pet square on screen (px); the pet sits in its lower middle
-PX = W - P + 150                # square left: the pet's body ends up in the bottom-right, like the app
+PX = W - P + 70                # square left: the pet's body ends up in the bottom-right, like the app
 GROUND = 1690                   # where the pet's paws meet the desktop (just above the dock)
 PY = GROUND - int(0.96 * P)
 APP_W = 400                     # the app's pet window at Normal size: the engine's gaze maths is in those pixels
@@ -46,6 +46,14 @@ def ease_out(t):
 
 
 # ------------------------------------------------------------------ pet files
+def defringe(im):
+    """pull the cut-out edge in by a pixel and soften it: a keyed edge keeps a faint light rim that shows on a
+    dark wallpaper"""
+    a = im.getchannel('A').filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(0.7))
+    im.putalpha(a)
+    return im
+
+
 class Pet:
     def __init__(self, src):
         self.tmp = None
@@ -65,7 +73,7 @@ class Pet:
 
     def _img(self, rel):
         im = Image.open(os.path.join(self.dir, rel)).convert('RGBA')
-        return im.resize((P, P), Image.LANCZOS)
+        return defringe(im.resize((P, P), Image.LANCZOS))
 
     def look_frame(self, r, c):
         """look frame r_c placed in a full transparent P x P square (as the engine draws it)"""
@@ -75,7 +83,7 @@ class Pet:
             im = Image.open(os.path.join(self.dir, f'look/{r}_{c}.webp')).convert('RGBA')
             im = im.resize((round(L['w'] * k), round(L['h'] * k)), Image.LANCZOS)
             sq.alpha_composite(im, (round(L['x'] * k), round(L['y'] * k)))
-            self._look_cache[(r, c)] = sq
+            self._look_cache[(r, c)] = defringe(sq)
         return self._look_cache[(r, c)]
 
     def has_clip(self, name):
@@ -99,7 +107,7 @@ class Pet:
                 fps = float(a) / float(b)
             except Exception:  # noqa: BLE001
                 pass
-            self._clips[name] = ([Image.fromarray(a).resize((P, P), Image.LANCZOS) for a in arr], fps)
+            self._clips[name] = ([defringe(Image.fromarray(a).resize((P, P), Image.LANCZOS)) for a in arr], fps)
         return self._clips[name]
 
     def clip_len(self, name):
@@ -167,14 +175,14 @@ def desktop_icons(im):
     layer = Image.new('RGBA', (W, H))
     f = font('Inter-SemiBold.otf', 25)
     items = [  # (x centre, y top, icon, label)
-        (125, 150, folder_icon(), 'Work'),
-        (125, 360, folder_icon(), 'Photos'),
-        (125, 570, doc_icon(badge='PDF'), 'Invoice-Dec.pdf'),
-        (125, 780, folder_icon(), 'Taxes 2026'),
-        (125, 990, image_icon(), 'Screenshot\n2026-12-10.png'),
-        (955, 150, folder_icon(), 'Projects'),
-        (955, 360, doc_icon(badge='DOC', badge_col=(52, 110, 230)), 'Notes.docx'),
-        (955, 570, folder_icon(), 'Downloads'),
+        (125, 330, folder_icon(), 'Work'),
+        (125, 530, folder_icon(), 'Photos'),
+        (125, 730, doc_icon(badge='PDF'), 'Invoice-Dec.pdf'),
+        (125, 930, folder_icon(), 'Taxes 2026'),
+        (125, 1130, image_icon(), 'Screenshot\n2026-12-10.png'),
+        (955, 330, folder_icon(), 'Projects'),
+        (955, 530, doc_icon(badge='DOC', badge_col=(52, 110, 230)), 'Notes.docx'),
+        (955, 730, folder_icon(), 'Downloads'),
     ]
     d = ImageDraw.Draw(layer)
     for cx, y, icon, label in items:
@@ -256,9 +264,10 @@ def dock(im):
 def desktop():
     im = Image.open(os.path.join(ASSETS, 'wallpaper.jpg')).convert('RGBA').resize((W, H), Image.LANCZOS)
     desktop_icons(im)
-    menubar(im)
     dock(im)
-    return im
+    bar = im.copy()
+    menubar(bar)
+    return im, bar.crop((0, 0, W, 58))
 
 
 def shadow():
@@ -510,7 +519,7 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
     L['end'].t = t_end + 0.45
     total = L['end'].t + L['end'].dur + 1.4
 
-    bg, sh = desktop(), shadow()
+    (bg, bar), sh = desktop(), shadow()
     cur, cur_press = cursor_sprite(), cursor_sprite(0.86)
     hx, hy = PX + pet.head['x'] * P, PY + pet.head['y'] * P
     f1 = t_click
@@ -593,9 +602,9 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
     pcx, pcy = PX + P * 0.5, PY + P * 0.62
 
     def camera(t):
-        z = 1.0 + 0.035 * ease(t / max(1, t_click))
-        z += 0.07 * ease((t - t_click) / 0.8) - 0.07 * ease((t - (t_trick + trick_len - 0.4)) / 1.0)
-        z += 0.03 * ease((t - t_sleep) / max(1, sleep_len))
+        z = 1.0 + 0.015 * ease(t / max(1, t_click))
+        z += 0.05 * ease((t - t_click) / 0.8) - 0.05 * ease((t - (t_trick + trick_len - 0.4)) / 1.0)
+        z += 0.02 * ease((t - t_sleep) / max(1, sleep_len))
         focus = 0.25 + 0.45 * ease((t - t_click) / 0.8)
         return z, W / 2 + (pcx - W / 2) * focus, H / 2 + (pcy - H / 2) * focus
 
@@ -676,11 +685,12 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
                     frame.alpha_composite(rip)
                 frame.alpha_composite(cur_press if pressed else cur, (int(cx) - 6, int(cy) - 6))
             frame = apply_camera(frame, t)
+            frame.paste(bar, (0, 0))
             if t + 1 / FPS >= t_end:
                 end_base = frame.copy()
             for k in ('hook', 'follow', 'trick', 'nap'):
                 if k in L:
-                    word_caption(frame, L[k], t, 215, 82 if k == 'hook' else 74)
+                    word_caption(frame, L[k], t, 140, 82 if k == 'hook' else 74)
         if t >= t_end:
             pass
         proc.stdin.write(frame.convert('RGB').tobytes())
