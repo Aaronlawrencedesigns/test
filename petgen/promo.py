@@ -29,6 +29,8 @@ APP_W = 400                     # the app's pet window at Normal size: the engin
 FADE = 0.28                     # crossfade between clips (the engine's FADE_MS)
 TTS_CACHE = os.environ.get('PROMO_TTS_CACHE', os.path.expanduser('~/.cache/petgen/tts'))
 VOICE = os.environ.get('PROMO_VOICE', 'coral')
+ELEVEN_VOICE = os.environ.get('PROMO_ELEVEN_VOICE', '21m00Tcm4TlvDq8ikWAM')   # a stock ElevenLabs voice; set your own id
+ELEVEN_MODEL = os.environ.get('PROMO_ELEVEN_MODEL', 'eleven_multilingual_v2')
 
 
 def font(name, size):
@@ -302,7 +304,7 @@ def cursor_sprite(scale=1.0):
 def tts(text, log=print):
     """narration line -> mp3 path (cached by voice + text), or None when no voice model answers"""
     os.makedirs(TTS_CACHE, exist_ok=True)
-    key = hashlib.sha1(f'{VOICE}|{text}'.encode()).hexdigest()[:16]
+    key = hashlib.sha1(f'{ELEVEN_VOICE}|{VOICE}|{text}'.encode()).hexdigest()[:16]
     path = os.path.join(TTS_CACHE, f'{key}.mp3')
     if os.path.exists(path) and os.path.getsize(path) > 1000:
         return path
@@ -310,6 +312,21 @@ def tts(text, log=print):
         import requests
     except ImportError:
         return None
+    # 1) ElevenLabs (owner's choice, Dec 11): the most natural voice. Its key is a network secret on the cloud
+    #    environment (header xi-api-key, injected by the proxy) or ELEVENLABS_API_KEY on a server.
+    try:
+        r = requests.post(f'https://api.elevenlabs.io/v1/text-to-speech/{ELEVEN_VOICE}?output_format=mp3_44100_128',
+                          headers={'xi-api-key': os.environ.get('ELEVENLABS_API_KEY', 'proxy-injected')},
+                          json={'text': text, 'model_id': ELEVEN_MODEL,
+                                'voice_settings': {'stability': 0.45, 'similarity_boost': 0.8, 'style': 0.35}},
+                          timeout=90)
+        if r.ok and len(r.content) > 1000:
+            open(path, 'wb').write(r.content)
+            return path
+        log(f'  voice: elevenlabs {r.status_code} {r.text[:120]}')
+    except Exception as e:  # noqa: BLE001
+        log(f'  voice: elevenlabs: {e}')
+    # 2) GPTProto's OpenAI-style voices (often overloaded)
     sess = requests.Session()
     sess.headers['Authorization'] = 'Bearer ' + os.environ.get('GPTPROTO_API_KEY', 'proxy-injected')
     for attempt in range(3):
