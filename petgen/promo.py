@@ -27,6 +27,8 @@ GROUND = 1690                   # where the pet's paws meet the desktop (just ab
 PY = GROUND - int(0.96 * P)
 APP_W = 400                     # the app's pet window at Normal size: the engine's gaze maths is in those pixels
 TRICK_SPEED = 1.3               # the trick plays a little faster: a 7 s clip left a long silent stretch
+TRICK_SAY = {'wag': 'does happy wiggles', 'stand': 'stands up and begs', 'puppy': 'does puppy eyes',
+             'bark': 'barks', 'eat': 'eats a treat'}   # the line for a second trick: "And she does happy wiggles!"
 FADE = 0.28                     # crossfade between clips (the engine's FADE_MS)
 TTS_CACHE = os.environ.get('PROMO_TTS_CACHE', os.path.expanduser('~/.cache/petgen/tts'))
 VOICE = os.environ.get('PROMO_VOICE', 'coral')
@@ -245,41 +247,108 @@ def menubar(im):
         d.arc((wx - r, wy - r, wx + r, wy + r), 225, 315, fill=(255, 255, 255, 230), width=3)
 
 
+EMOJI_FONT = '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'
+
+
+def emoji_img(ch, size):
+    """a colour emoji as an RGBA image, longest side = size"""
+    ef = ImageFont.truetype(EMOJI_FONT, 109)
+    im = Image.new('RGBA', (160, 160))
+    ImageDraw.Draw(im).text((10, 10), ch, font=ef, embedded_color=True)
+    im = im.crop(im.getbbox())
+    k = size / max(im.size)
+    return im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
+
+
+def app_icon(s, top, bottom, glyph=None, draw=None, white=False):
+    """a macOS-style app icon: squircle with a soft vertical gradient, a fine top highlight and a glyph"""
+    k = 3
+    big = Image.new('RGBA', (s * k, s * k))
+    d = ImageDraw.Draw(big)
+    for yy in range(s * k):
+        a = yy / (s * k)
+        d.line((0, yy, s * k, yy), fill=tuple(int(top[j] + (bottom[j] - top[j]) * a) for j in range(3)) + (255,))
+    if draw:
+        draw(d, s * k)
+    gloss = Image.new('RGBA', (s * k, s * k))     # soft light from above: reads as a rendered, glassy icon
+    gd = ImageDraw.Draw(gloss)
+    for yy in range(int(s * k * 0.55)):
+        gd.line((0, yy, s * k, yy), fill=(255, 255, 255, int(70 * (1 - yy / (s * k * 0.55)) ** 1.6)))
+    for yy in range(int(s * k * 0.25)):
+        y2 = s * k - 1 - yy
+        gd.line((0, y2, s * k, y2), fill=(0, 0, 0, int(40 * (1 - yy / (s * k * 0.25)) ** 1.6)))
+    big.alpha_composite(gloss)
+    m = Image.new('L', (s * k, s * k))
+    ImageDraw.Draw(m).rounded_rectangle((0, 0, s * k - 1, s * k - 1), int(0.225 * s * k), fill=255)
+    big.putalpha(m)
+    ImageDraw.Draw(big).rounded_rectangle((1, 1, s * k - 2, s * k - 2), int(0.225 * s * k),
+                                          outline=(255, 255, 255, 70), width=k)
+    ic = big.resize((s, s), Image.LANCZOS)
+    if glyph:
+        e = emoji_img(glyph, int(s * 0.62))
+        if white:
+            e = Image.merge('RGBA', (*Image.new('RGB', e.size, (255, 255, 255)).split(), e.getchannel('A')))
+        gs = Image.new('RGBA', ic.size)               # a small drop shadow under the glyph
+        gs.alpha_composite(Image.merge('RGBA', (*Image.new('RGB', e.size, (0, 0, 0)).split(),
+                                                e.getchannel('A').point(lambda v: v * 45 // 255))),
+                           ((s - e.width) // 2, (s - e.height) // 2 + 2))
+        ic.alpha_composite(gs.filter(ImageFilter.GaussianBlur(1.5)))
+        ic.alpha_composite(e, ((s - e.width) // 2, (s - e.height) // 2))
+    return ic
+
+
+def _calendar(d, S):
+    d.rectangle((0, 0, S, S), fill=(255, 255, 255, 255))
+    d.rectangle((0, 0, S, int(S * 0.27)), fill=(255, 59, 48, 255))
+    f1 = ImageFont.truetype(os.path.join(FONTS, 'InterDisplay-Bold.otf'), int(S * 0.17))
+    f2 = ImageFont.truetype(os.path.join(FONTS, 'Inter-Medium.otf'), int(S * 0.52))
+    for txt, f, y, col in (('TUE', f1, S * 0.045, (255, 255, 255)), ('9', f2, S * 0.3, (30, 30, 34))):
+        tw = d.textlength(txt, font=f)
+        d.text(((S - tw) / 2, y), txt, font=f, fill=col + (255,))
+
+
+def _notes(d, S):
+    d.rectangle((0, 0, S, S), fill=(255, 253, 245, 255))
+    d.rectangle((0, 0, S, int(S * 0.24)), fill=(255, 204, 0, 255))
+    for i in range(4):
+        y = S * (0.42 + i * 0.14)
+        d.line((S * 0.12, y, S * 0.88, y), fill=(205, 200, 190, 255), width=max(1, S // 60))
+
+
 def dock(im):
-    icons = [((255, 94, 87), (255, 159, 67)), ((72, 140, 255), (110, 200, 255)), ((52, 199, 89), (160, 230, 120)),
-             ((175, 82, 222), (255, 120, 200)), ((255, 204, 0), (255, 149, 0)), ((90, 100, 120), (150, 160, 180)),
-             ((0, 180, 200), (90, 230, 200))]
-    n, s, gap = len(icons), 104, 22
+    s, gap = 92, 16
+    icons = [app_icon(s, (90, 200, 250), (10, 110, 230), '🧭'),          # browser
+             app_icon(s, (255, 255, 255), (255, 255, 255), None, _calendar),
+             app_icon(s, (110, 220, 110), (30, 175, 70), '💬'),          # messages
+             app_icon(s, (100, 180, 255), (20, 120, 240), '✉️'),          # mail
+             app_icon(s, (255, 255, 255), (240, 240, 240), '🌼'),         # photos
+             app_icon(s, (255, 100, 130), (250, 40, 80), '🎵', white=True),           # music
+             app_icon(s, (255, 255, 255), (255, 255, 255), None, _notes),
+             app_icon(s, (175, 178, 188), (110, 112, 122), '⚙️', white=True),           # settings
+             app_icon(s, (60, 60, 70), (25, 25, 30), '🖥️')]              # terminal-ish
+    n = len(icons)
     w = n * s + (n + 1) * gap
-    x0, y0 = (W - w) // 2, 1732
-    frosted(im, (x0, y0, x0 + w, y0 + s + 2 * gap), 40, tint=(255, 255, 255, 70), blur=30)
-    for i, (c0, c1) in enumerate(icons):
-        def d(dr, k, c0=c0, c1=c1):
-            for yy in range(s * k):
-                a = yy / (s * k)
-                col = tuple(int(c0[j] + (c1[j] - c0[j]) * a) for j in range(3)) + (255,)
-                dr.line((0, yy, s * k, yy), fill=col)
-            m = Image.new('L', (s * k, s * k))
-            return m
-        ic = _ss(lambda dr, k: d(dr, k), s, s)
-        mask = _ss(lambda dr, k: dr.rounded_rectangle((0, 0, s * k - 1, s * k - 1), 24 * k, fill=(255, 255, 255, 255)), s, s)
-        ic.putalpha(mask.getchannel('A'))
-        gl = ImageDraw.Draw(ic)                      # a simple white glyph per app
-        g = i % 4
-        if g == 0:
-            gl.rounded_rectangle((28, 34, 76, 70), 8, outline=(255, 255, 255, 235), width=5)
-        elif g == 1:
-            gl.ellipse((30, 30, 74, 74), outline=(255, 255, 255, 235), width=5)
-        elif g == 2:
-            gl.polygon([(40, 30), (74, 52), (40, 74)], fill=(255, 255, 255, 235))
-        else:
-            for k in range(3):
-                gl.rounded_rectangle((30, 34 + k * 14, 74, 42 + k * 14), 4, fill=(255, 255, 255, 235))
-        im.alpha_composite(ic, (x0 + gap + i * (s + gap), y0 + gap))
+    x0, y0 = (W - w) // 2, 1740
+    frosted(im, (x0, y0, x0 + w, y0 + s + 2 * gap), 36, tint=(255, 255, 255, 70), blur=30)
+    for i, ic in enumerate(icons):
+        sh = Image.new('RGBA', (s + 20, s + 20))
+        ImageDraw.Draw(sh).rounded_rectangle((10, 14, s + 10, s + 14), 22, fill=(0, 0, 0, 70))
+        sh = sh.filter(ImageFilter.GaussianBlur(5))
+        x = x0 + gap + i * (s + gap)
+        im.alpha_composite(sh, (x - 10, y0 + gap - 10))
+        im.alpha_composite(ic, (x, y0 + gap))
+        if i in (0, 2, 5):                  # running-app dots
+            ImageDraw.Draw(im).ellipse((x + s / 2 - 4, y0 + gap + s + 5, x + s / 2 + 4, y0 + gap + s + 13),
+                                       fill=(255, 255, 255, 200))
 
 
-def desktop():
-    im = Image.open(os.path.join(ASSETS, 'wallpaper.jpg')).convert('RGBA').resize((W, H), Image.LANCZOS)
+def desktop(hue=0):
+    im = Image.open(os.path.join(ASSETS, 'wallpaper.jpg')).convert('RGB').resize((W, H), Image.LANCZOS)
+    if hue:                                   # another colour of the same wallpaper (degrees around the colour wheel)
+        h, s_, v = im.convert('HSV').split()
+        h = h.point(lambda x: (x + int(hue / 360 * 256)) % 256)
+        im = Image.merge('HSV', (h, s_, v)).convert('RGB')
+    im = im.convert('RGBA')
     desktop_icons(im)
     dock(im)
     bar = im.copy()
@@ -508,20 +577,30 @@ def catmull(keys, t):
     return keys[-1][1:]
 
 
-def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music=True, log=print):
+def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music=True, log=print, short=False, hue=0):
+    """short: intro, mouse tracking, the trick, "This can be your pet", call to action (no nap, ~15 s)"""
     pet = Pet(pet_src)
     name = name or pet.m.get('name') or 'My pet'
     species = pet.m.get('species', 'dog')
     pr = pronouns(sex, species)
-    if not pet.has_clip(trick):
-        trick = next((c for c in ('stand', 'wag', 'puppy', 'bark') if pet.has_clip(c)), None)
+    # one trick, or several in a row ('stand,wag'): each starts with its own click
+    tricks = [c.strip() for c in (trick or '').split(',')
+              if c.strip() and pet.has_clip('eat' if c.strip() == 'feed' else c.strip())]
+    feed = tricks[:1] == ['feed']          # feeding: tray, drag a treat to the mouth, three bites, then the eat clip
+    if feed:
+        tricks = ['feed']
+    if not tricks:
+        tricks = [next((c for c in ('stand', 'wag', 'puppy', 'bark') if pet.has_clip(c)), None)]
+    tricks = [c for c in tricks if c]
+    trick = tricks[0] if tricks else None
     sleepy = pet.has_clip('fall_asleep')
 
     # narration beats (spoken text, caption text)
     beats = {
         'hook': (f'Meet {name}. {pr["He"]} lives on my desktop now.', None),
         'follow': (f'{pr["He"]} follows my mouse, everywhere.', None),
-        'trick': (f'Give {pr["him"]} a click, and {pr["he"]} does tricks.', None),
+        'trick': (f'Give {pr["him"]} a treat, and {pr["he"]} gobbles it up.' if feed else
+                  f'Give {pr["him"]} a click, and {pr["he"]} does tricks.', None),
         'nap': (f'And when I take a break, so does {pr["he"]}.', None),
         'yours': ('This can be your pet.', None),
         'work': ('Bring your pet to work, every day.', None),
@@ -529,8 +608,14 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
     }
     if not trick:
         beats.pop('trick')
+    if short:
+        beats.pop('nap', None)
+        beats.pop('work')
+        sleepy = False
+    if len(tricks) > 1 and tricks[1] in TRICK_SAY:
+        beats['trick2'] = (f'And {pr["he"]} {TRICK_SAY[tricks[1]]}!', None)
     if not sleepy:
-        beats.pop('nap')
+        beats.pop('nap', None)
     lines, narrated = {}, narrate
     for k, (spoken, cap) in beats.items():
         a = None
@@ -550,7 +635,24 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
     L['follow'].t = L['hook'].t + L['hook'].dur + 0.2
     t_click = max(5.2, L['follow'].t + L['follow'].dur + 0.25)
     t_trick = t_click + 0.45
-    trick_len = pet.clip_len(trick) / TRICK_SPEED if trick else 0
+    segs, clicks, tc = [], [], t_click     # (clip, start, length) per trick; the clicks that start them
+    t_tray = t_pick = t_drop = None
+    if feed:                               # tray opens at t_click, pick up a treat, drag it to the mouth, 3 bites
+        t_tray = t_click
+        t_pick = t_tray + 0.9
+        t_drop = t_pick + 0.9
+        clicks.append(t_pick)
+        segs.append(('eat', t_drop + 1.15, pet.clip_len('eat') / 1.1))
+        t_trick = segs[0][1]
+    for c in ([] if feed else tricks):
+        ln = pet.clip_len(c) / TRICK_SPEED
+        clicks.append(tc)
+        segs.append((c, tc + 0.45, ln))
+        tc = tc + 0.45 + ln + 0.35         # a beat sitting, then the next click
+    trick_len = (segs[-1][1] + segs[-1][2] - t_trick) if segs else 0
+    t_last = segs[-1][1] if segs else t_trick
+    if 'trick2' in L:
+        L['trick2'].t = clicks[1] + 0.1
     if 'trick' in L:
         L['trick'].t = t_click + 0.1
     t_rest = t_trick + max(trick_len, (L['trick'].dur + 0.2) if 'trick' in L else 0) + 0.3
@@ -560,10 +662,16 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
         L['nap'].t = max(t_rest - 1.3, (L['trick'].t + L['trick'].dur + 0.4) if 'trick' in L else 0)
     # no waiting for the nap clip to end: the pitch starts while he settles down
     t_pitch = max(t_sleep + 1.2, (L['nap'].t + L['nap'].dur + 0.3) if 'nap' in L else 0, t_rest + 1)
+    if short:                                   # straight from the trick to the pitch
+        t_pitch = max(t_rest - 0.3, max((L[k].t + L[k].dur + 0.3) for k in ('trick', 'trick2') if k in L)
+                      if 'trick' in L else 0)
     # the pitch, over the sleeping pet: "this can be your pet", "bring your pet to work, every day"
     L['yours'].t = t_pitch
-    L['work'].t = L['yours'].t + L['yours'].dur + 0.2
-    t_end = L['work'].t + L['work'].dur + 0.25
+    last = L['yours']
+    if 'work' in L:
+        L['work'].t = L['yours'].t + L['yours'].dur + 0.2
+        last = L['work']
+    t_end = last.t + last.dur + 0.25
     L['end'].t = t_end + 0.3
     total = L['end'].t + L['end'].dur + 1.4
     log('  timeline: ' + ', '.join(f'{k} {v.t:.2f}-{v.t + v.dur:.2f}' for k, v in L.items())
@@ -571,13 +679,72 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
     if os.environ.get('PROMO_PLAN_ONLY'):
         return {'seconds': round(total, 1)}
 
-    (bg, bar), sh = desktop(), shadow()
+    (bg, bar), sh = desktop(hue), shadow()
     cur, cur_press = cursor_sprite(), cursor_sprite(0.86)
     hx, hy = PX + pet.head['x'] * P, PY + pet.head['y'] * P
     f1 = t_click
     keys = [(0.0, 560, 1050), (0.22 * f1, 230, 330), (0.42 * f1, 880, 260), (0.60 * f1, 260, 1050),
             (0.78 * f1, 420, 1560), (0.90 * f1, 200, 700), (f1, hx - 30, hy + 150),
-            (t_trick + 0.6, hx - 30, hy + 150), (t_trick + 1.6, 380, 520), (t_rest, 360, 560)]
+            (t_last + 0.6, hx - 30, hy + 150), (t_last + 1.6, 380, 520), (t_rest, 360, 560)]
+    # the treat tray (app: FOODS above the head) and the mouth (manifest), in screen pixels
+    FOODS = ['🍩', '🌭', '🧁', '🍕', '🍔']
+    CRUMBS = [(138, 90, 59), (244, 167, 193), (247, 215, 116)]       # the doughnut's crumb colours (engine)
+    mouth = pet.m.get('mouth') or {'x': 0.5, 'y': 0.54}
+    mx, my = PX + mouth['x'] * P, PY + mouth['y'] * P
+    ty0 = PY + pet.m.get('earTop', 0.3) * P - 190
+    fxs = [hx + (i - 2) * 112 for i in range(5)]
+    fy = ty0 + 60
+    if feed:
+        keys = [(0.0, 560, 1050), (0.25 * f1, 230, 330), (0.5 * f1, 880, 300), (0.75 * f1, 300, 1450),
+                (f1, 520, 700), (t_pick, fxs[0] + 8, fy + 8), (t_drop, mx + 8, my + 8),
+                (t_drop + 1.15, mx + 8, my + 8), (t_drop + 2.0, 380, 520), (t_rest, 360, 560)]
+
+    def emoji(ch, size):
+        if ('emoji', ch, size) not in memo:
+            ef = ImageFont.truetype('/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', 109)
+            im = Image.new('RGBA', (140, 140))
+            ImageDraw.Draw(im).text((0, 0), ch, font=ef, embedded_color=True)
+            im = im.crop(im.getbbox())
+            k = size / max(im.size)
+            memo[('emoji', ch, size)] = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
+        return memo[('emoji', ch, size)]
+
+    rng = np.random.default_rng(7)
+    crumbs = [(t_drop + b * 0.4, rng.uniform(-260, 260), rng.uniform(-420, -120), CRUMBS[j % 3], rng.uniform(7, 13))
+              for b in range(3) for j in range(9)] if feed else []
+
+    def feed_layer(frame, t, cx, cy):
+        """tray, the dragged treat, bites and crumbs"""
+        if not feed or t < t_tray or t > t_drop + 2.0:
+            return
+        a = ease((t - t_tray) / 0.25) * (1 - ease((t - t_drop - 1.15) / 0.3))
+        if a > 0.01:
+            tray = frame.copy()
+            frosted(tray, (int(fxs[0] - 66), int(ty0), int(fxs[-1] + 66), int(ty0 + 120)), 44,
+                    tint=(255, 255, 255, 90), blur=26)
+            for i, ch in enumerate(FOODS):
+                if i == 0 and t >= t_pick:
+                    continue
+                pop = ease_out((t - t_tray - 0.05 * i) / 0.3)
+                e = emoji(ch, max(1, int(84 * pop)))
+                tray.alpha_composite(e, (int(fxs[i] - e.width / 2), int(fy - e.height / 2)))
+            frame.paste(Image.blend(frame, tray, a))
+        if t >= t_pick:                     # the doughnut: in the hand, then at the mouth, bitten 3 times
+            n = sum(1 for b in range(3) if t >= t_drop + b * 0.4)
+            if t < t_drop + 1.15:
+                size = int(104 * (1 - 0.27 * n))
+                x, y = (cx - 8, cy - 8) if t < t_drop else (mx, my)
+                if n and t - (t_drop + (n - 1) * 0.4) < 0.12:
+                    x += 6                  # a little jolt on each bite
+                e = emoji(FOODS[0], max(8, size))
+                frame.alpha_composite(e, (int(x - e.width / 2), int(y - e.height / 2)))
+        d = ImageDraw.Draw(frame)
+        for t0, vx, vy, col, r in crumbs:
+            dt = t - t0
+            if 0 <= dt < 0.9:
+                x, y = mx + vx * dt, my + vy * dt + 1400 * dt * dt
+                al = int(255 * (1 - dt / 0.9))
+                d.ellipse((x - r, y - r, x + r, y + r), fill=col + (al,))
 
     # head tracking (the engine's maths: drawGaze)
     M = pet.look
@@ -620,8 +787,9 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
         return frames[min(len(frames) - 1, int(t * fps))]
 
     def state(tt):
-        if trick and t_trick <= tt < t_trick + trick_len:
-            return ('clip', trick, (tt - t_trick) * TRICK_SPEED)
+        for c, s0, ln in segs:
+            if s0 <= tt < s0 + ln:
+                return ('clip', c, (tt - s0) * (1.1 if feed else TRICK_SPEED))
         if sleepy and t_sleep <= tt < t_sleep + sleep_len:
             return ('clip', 'fall_asleep', tt - t_sleep)
         if sleepy and tt >= t_sleep + sleep_len:
@@ -633,12 +801,12 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
     def pet_layer(t, cx, cy):
         s = state(t)
         if s[0] == 'gaze':
-            im = gaze_frame(cx, cy, t_click <= t < t_trick or t_rest <= t)
+            im = gaze_frame(cx, cy, (not feed and any(c0 <= t < c0 + 0.45 for c0 in clicks)) or t_rest <= t)
         elif s[0] == 'clip':
             im = clip_frame(s[1], s[2])
         else:
             im = pet.stills.get('sleep') or pet.stills['sit']
-        for cut in (t_trick, t_trick + trick_len, t_sleep, t_sleep + sleep_len):
+        for cut in [x for _, s0, ln in segs for x in (s0, s0 + ln)] + [t_sleep, t_sleep + sleep_len]:
             if cut <= t < cut + FADE:
                 p = state(cut - 1e-3)
                 if p[:2] == s[:2]:
@@ -728,10 +896,12 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
             frame = bg.copy()
             frame.alpha_composite(sh, (PX, PY))
             frame.alpha_composite(pet_layer(t, cx, cy), (PX, PY))
-            pressed = t_click <= t < t_click + 0.18
+            feed_layer(frame, t, cx, cy)
+            pressed = any(c0 <= t < c0 + 0.18 for c0 in clicks) or (feed and t_pick <= t < t_drop)
             if t < t_rest + 1.2:                     # the cursor rests, then it's hidden (asleep)
-                if t_click <= t < t_click + 0.5:
-                    a = (t - t_click) / 0.5
+                c0 = next((c0 for c0 in clicks if c0 <= t < c0 + 0.5), None)
+                if c0 is not None:
+                    a = (t - c0) / 0.5
                     r = 18 + 60 * ease_out(a)
                     rip = Image.new('RGBA', (W, H))
                     ImageDraw.Draw(rip).ellipse((cx - r, cy - r, cx + r, cy + r), outline=(255, 255, 255, int(220 * (1 - a))), width=5)
@@ -742,7 +912,7 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
             if t + 1 / FPS >= t_end:
                 end_base = frame.copy()
             # only the latest line that has started: with short gaps the last one would still be fading out
-            live = [k for k in ('hook', 'follow', 'trick', 'nap', 'yours', 'work') if k in L and L[k].t <= t]
+            live = [k for k in ('hook', 'follow', 'trick', 'trick2', 'nap', 'yours', 'work') if k in L and L[k].t <= t]
             if live:
                 word_caption(frame, L[live[-1]], t, 140, 82 if live[-1] == 'hook' else 74)
         if t >= t_end:
@@ -768,8 +938,9 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
         duck = 1 - 0.55 * np.clip(env / 0.05, 0, 1)
         mix[:len(bed)] += bed * (duck[:len(bed)] if narrated else 1.6)
     c = click_sound()
-    s0 = int(t_click * SR)
-    mix[s0:s0 + len(c)] += c
+    for c0 in clicks:
+        s0 = int(c0 * SR)
+        mix[s0:s0 + len(c)] += c
     peak = np.max(np.abs(mix)) or 1
     mix = (mix / peak * 0.89).astype(np.float32)
     wav = os.path.join(tmpd, 'a.f32')
@@ -779,17 +950,20 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
                    check=True)
     shutil.rmtree(tmpd, ignore_errors=True)
     pet.close()
-    return {'seconds': round(total, 1), 'trick': trick, 'narrated': narrated}
+    return {'seconds': round(total, 1), 'trick': ','.join(tricks), 'narrated': narrated}
 
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('pet')
     ap.add_argument('out')
-    ap.add_argument('--trick', default='stand')
+    ap.add_argument('--trick', default='stand', help="one trick, or several in a row: 'stand,wag'")
     ap.add_argument('--name')
     ap.add_argument('--sex', choices=['male', 'female'])
     ap.add_argument('--no-voice', action='store_true')
+    ap.add_argument('--short', action='store_true', help='intro, tracking, trick, pitch, call to action (no nap)')
+    ap.add_argument('--hue', type=int, default=0, help='turn the wallpaper colour by this many degrees')
     ap.add_argument('--no-music', action='store_true')
     a = ap.parse_args()
-    print(render(a.pet, a.out, a.trick, a.name, a.sex, narrate=not a.no_voice, music=not a.no_music))
+    print(render(a.pet, a.out, a.trick, a.name, a.sex, narrate=not a.no_voice, music=not a.no_music,
+                 short=a.short, hue=a.hue))
