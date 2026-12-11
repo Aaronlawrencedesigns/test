@@ -34,6 +34,20 @@ ELEVEN_VOICE = os.environ.get('PROMO_ELEVEN_VOICE', 'FGY2WhTYpPnrIDTdsKH5')   # 
 ELEVEN_MODEL = os.environ.get('PROMO_ELEVEN_MODEL', 'eleven_v3')   # v3 sounds far less robotic than multilingual_v2
 
 
+def _find_ffmpeg():
+    exe = shutil.which('ffmpeg')
+    if exe:
+        return exe
+    try:                                   # pip install imageio-ffmpeg: a static ffmpeg (with libvpx) anywhere
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except ImportError:
+        return 'ffmpeg'
+
+
+FFMPEG = _find_ffmpeg()
+
+
 def font(name, size):
     return ImageFont.truetype(os.path.join(FONTS, name), size)
 
@@ -97,7 +111,7 @@ class Pet:
         if name not in self._clips:
             path = os.path.join(self.dir, f'clips/{name}.webm')
             f = self.look['frame']
-            raw = subprocess.run(['ffmpeg', '-v', 'error', '-c:v', 'libvpx-vp9', '-i', path, '-f', 'rawvideo',
+            raw = subprocess.run([FFMPEG, '-v', 'error', '-c:v', 'libvpx-vp9', '-i', path, '-f', 'rawvideo',
                                   '-pix_fmt', 'rgba', '-'], capture_output=True, check=True).stdout
             n = len(raw) // (f * f * 4)
             arr = np.frombuffer(raw, np.uint8)[:n * f * f * 4].reshape(n, f, f, 4)
@@ -309,6 +323,9 @@ def tts(text, log=print):
     path = os.path.join(TTS_CACHE, f'{key}.mp3')
     if os.path.exists(path) and os.path.getsize(path) > 1000:
         return path
+    if os.environ.get('PROMO_CACHE_ONLY'):    # the marketing kit: saved voice lines only, no keys, no network
+        log(f'  voice: no saved recording of "{text}"')
+        return None
     try:
         import requests
     except ImportError:
@@ -352,7 +369,7 @@ def tts(text, log=print):
 
 def audio_of(path):
     """mp3 -> mono float32 at SR"""
-    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-f', 'f32le', '-ac', '1', '-ar', str(SR), '-'],
+    raw = subprocess.run([FFMPEG, '-v', 'error', '-i', path, '-f', 'f32le', '-ac', '1', '-ar', str(SR), '-'],
                          capture_output=True, check=True).stdout
     a = np.frombuffer(raw, np.float32).copy()
     # trim the silence voices leave before and after a line (v3 adds up to ~0.5 s): gaps are set by the timeline
@@ -653,8 +670,9 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
         return frame.transform((W, H), Image.EXTENT, (x0, y0, x0 + cw, y0 + ch), Image.BICUBIC)
 
     # end card pieces
-    logo = Image.open(os.path.join(HERE, '..', 'site', 'apple-touch-icon.png')).convert('RGBA') \
-        if os.path.exists(os.path.join(HERE, '..', 'site', 'apple-touch-icon.png')) else None
+    logo_path = next((p for p in (os.path.join(HERE, '..', 'site', 'apple-touch-icon.png'),
+                                  os.path.join(ASSETS, 'logo.png')) if os.path.exists(p)), None)
+    logo = Image.open(logo_path).convert('RGBA') if logo_path else None
 
     memo = {}
 
@@ -696,7 +714,7 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
     # ---- video
     tmpd = tempfile.mkdtemp(prefix='promo_out_')
     vid = os.path.join(tmpd, 'v.mp4')
-    proc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}',
+    proc = subprocess.Popen([FFMPEG, '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}',
                              '-r', str(FPS), '-i', '-', '-c:v', 'libx264', '-preset', 'slow', '-crf', '18',
                              '-pix_fmt', 'yuv420p', vid], stdin=subprocess.PIPE)
     n = int(total * FPS)
@@ -723,9 +741,10 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
             frame.paste(bar, (0, 0))
             if t + 1 / FPS >= t_end:
                 end_base = frame.copy()
-            for k in ('hook', 'follow', 'trick', 'nap', 'yours', 'work'):
-                if k in L:
-                    word_caption(frame, L[k], t, 140, 82 if k == 'hook' else 74)
+            # only the latest line that has started: with short gaps the last one would still be fading out
+            live = [k for k in ('hook', 'follow', 'trick', 'nap', 'yours', 'work') if k in L and L[k].t <= t]
+            if live:
+                word_caption(frame, L[live[-1]], t, 140, 82 if live[-1] == 'hook' else 74)
         if t >= t_end:
             pass
         proc.stdin.write(frame.convert('RGB').tobytes())
@@ -755,7 +774,7 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
     mix = (mix / peak * 0.89).astype(np.float32)
     wav = os.path.join(tmpd, 'a.f32')
     mix[:int(total * SR)].tofile(wav)
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', vid, '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', wav,
+    subprocess.run([FFMPEG, '-v', 'error', '-y', '-i', vid, '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', wav,
                     '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-shortest', '-movflags', '+faststart', out],
                    check=True)
     shutil.rmtree(tmpd, ignore_errors=True)
