@@ -26,11 +26,12 @@ PX = W - P + 70                # square left: the pet's body ends up in the bott
 GROUND = 1690                   # where the pet's paws meet the desktop (just above the dock)
 PY = GROUND - int(0.96 * P)
 APP_W = 400                     # the app's pet window at Normal size: the engine's gaze maths is in those pixels
+TRICK_SPEED = 1.3               # the trick plays a little faster: a 7 s clip left a long silent stretch
 FADE = 0.28                     # crossfade between clips (the engine's FADE_MS)
 TTS_CACHE = os.environ.get('PROMO_TTS_CACHE', os.path.expanduser('~/.cache/petgen/tts'))
 VOICE = os.environ.get('PROMO_VOICE', 'coral')
-ELEVEN_VOICE = os.environ.get('PROMO_ELEVEN_VOICE', '21m00Tcm4TlvDq8ikWAM')   # a stock ElevenLabs voice; set your own id
-ELEVEN_MODEL = os.environ.get('PROMO_ELEVEN_MODEL', 'eleven_multilingual_v2')
+ELEVEN_VOICE = os.environ.get('PROMO_ELEVEN_VOICE', 'FGY2WhTYpPnrIDTdsKH5')   # Laura (owner's pick, Dec 11)
+ELEVEN_MODEL = os.environ.get('PROMO_ELEVEN_MODEL', 'eleven_v3')   # v3 sounds far less robotic than multilingual_v2
 
 
 def font(name, size):
@@ -304,7 +305,7 @@ def cursor_sprite(scale=1.0):
 def tts(text, log=print):
     """narration line -> mp3 path (cached by voice + text), or None when no voice model answers"""
     os.makedirs(TTS_CACHE, exist_ok=True)
-    key = hashlib.sha1(f'{ELEVEN_VOICE}|{VOICE}|{text}'.encode()).hexdigest()[:16]
+    key = hashlib.sha1(f'{ELEVEN_VOICE}|{ELEVEN_MODEL}|{VOICE}|{text}'.encode()).hexdigest()[:16]
     path = os.path.join(TTS_CACHE, f'{key}.mp3')
     if os.path.exists(path) and os.path.getsize(path) > 1000:
         return path
@@ -317,8 +318,9 @@ def tts(text, log=print):
     try:
         r = requests.post(f'https://api.elevenlabs.io/v1/text-to-speech/{ELEVEN_VOICE}?output_format=mp3_44100_128',
                           headers={'xi-api-key': os.environ.get('ELEVENLABS_API_KEY', 'proxy-injected')},
-                          json={'text': text, 'model_id': ELEVEN_MODEL,
-                                'voice_settings': {'stability': 0.45, 'similarity_boost': 0.8, 'style': 0.35}},
+                          json={'text': text, 'model_id': ELEVEN_MODEL} if ELEVEN_MODEL == 'eleven_v3' else
+                          {'text': text, 'model_id': ELEVEN_MODEL,
+                           'voice_settings': {'stability': 0.45, 'similarity_boost': 0.8, 'style': 0.35}},
                           timeout=90)
         if r.ok and len(r.content) > 1000:
             open(path, 'wb').write(r.content)
@@ -352,7 +354,13 @@ def audio_of(path):
     """mp3 -> mono float32 at SR"""
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-f', 'f32le', '-ac', '1', '-ar', str(SR), '-'],
                          capture_output=True, check=True).stdout
-    return np.frombuffer(raw, np.float32).copy()
+    a = np.frombuffer(raw, np.float32).copy()
+    # trim the silence voices leave before and after a line (v3 adds up to ~0.5 s): gaps are set by the timeline
+    win = int(0.02 * SR)
+    loud = np.flatnonzero(np.convolve(np.abs(a), np.ones(win) / win, mode='same') > 0.01)
+    if len(loud):
+        a = a[max(0, loud[0] - int(0.04 * SR)):loud[-1] + int(0.08 * SR)]
+    return a
 
 
 class Line:
@@ -522,24 +530,29 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
     # timeline (s)
     L = lines
     L['hook'].t = 0.35
-    L['follow'].t = L['hook'].t + L['hook'].dur + 0.35
-    t_click = max(6.4, L['follow'].t + L['follow'].dur + 0.3)
+    L['follow'].t = L['hook'].t + L['hook'].dur + 0.2
+    t_click = max(5.2, L['follow'].t + L['follow'].dur + 0.25)
     t_trick = t_click + 0.45
-    trick_len = pet.clip_len(trick) if trick else 0
+    trick_len = pet.clip_len(trick) / TRICK_SPEED if trick else 0
     if 'trick' in L:
         L['trick'].t = t_click + 0.1
     t_rest = t_trick + max(trick_len, (L['trick'].dur + 0.2) if 'trick' in L else 0) + 0.3
-    t_sleep = t_rest + 0.9
+    t_sleep = t_rest + 0.5
     sleep_len = pet.clip_len('fall_asleep') if sleepy else 0
     if 'nap' in L:
-        L['nap'].t = t_rest + 0.15
-    t_pitch = max(t_sleep + sleep_len + 0.3, (L['nap'].t + L['nap'].dur + 0.4) if 'nap' in L else 0, t_rest + 1)
+        L['nap'].t = max(t_rest - 1.3, (L['trick'].t + L['trick'].dur + 0.4) if 'trick' in L else 0)
+    # no waiting for the nap clip to end: the pitch starts while he settles down
+    t_pitch = max(t_sleep + 1.2, (L['nap'].t + L['nap'].dur + 0.3) if 'nap' in L else 0, t_rest + 1)
     # the pitch, over the sleeping pet: "this can be your pet", "bring your pet to work, every day"
     L['yours'].t = t_pitch
-    L['work'].t = L['yours'].t + L['yours'].dur + 0.35
-    t_end = L['work'].t + L['work'].dur + 0.45
-    L['end'].t = t_end + 0.45
+    L['work'].t = L['yours'].t + L['yours'].dur + 0.2
+    t_end = L['work'].t + L['work'].dur + 0.25
+    L['end'].t = t_end + 0.3
     total = L['end'].t + L['end'].dur + 1.4
+    log('  timeline: ' + ', '.join(f'{k} {v.t:.2f}-{v.t + v.dur:.2f}' for k, v in L.items())
+        + f'; click {t_click:.2f}, trick {t_trick:.2f}-{t_trick + trick_len:.2f}, sleep {t_sleep:.2f}, card {t_end:.2f}, end {total:.2f}')
+    if os.environ.get('PROMO_PLAN_ONLY'):
+        return {'seconds': round(total, 1)}
 
     (bg, bar), sh = desktop(), shadow()
     cur, cur_press = cursor_sprite(), cursor_sprite(0.86)
@@ -591,7 +604,7 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
 
     def state(tt):
         if trick and t_trick <= tt < t_trick + trick_len:
-            return ('clip', trick, tt - t_trick)
+            return ('clip', trick, (tt - t_trick) * TRICK_SPEED)
         if sleepy and t_sleep <= tt < t_sleep + sleep_len:
             return ('clip', 'fall_asleep', tt - t_sleep)
         if sleepy and tt >= t_sleep + sleep_len:
