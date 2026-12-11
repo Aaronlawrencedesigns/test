@@ -1,26 +1,48 @@
-"""Promo video of a finished pet: a ready-to-post vertical clip (1080x1920, 30 fps, H.264, silent) of the pet sitting
-on a desktop, following a mouse cursor with its real head-tracking frames, doing a trick when clicked and dozing off
-when the mouse stops. Built straight from the pet's files (look frames, stills, clips) with Pillow + ffmpeg, so it is
-sharp, deterministic and needs no browser. Silent on purpose: creators add the platform's trending audio.
+"""Promo video of a finished pet: a ready-to-post vertical clip (1080x1920, 30 fps, H.264 + AAC) of the pet sitting on
+a realistic desktop (wallpaper, faded folders and files, menu bar, dock), following a mouse cursor with its real
+head-tracking frames, doing a trick when clicked and dozing off when the mouse rests, then an end card.
 
-    python3 -m petgen.promo <pet dir or pet.zip> out.mp4 [--trick stand] [--name Chunky]
+Narration: one line per beat, spoken by a text-to-speech voice (GPTProto /v1/audio/speech, cached by text) with
+word-by-word captions in sync; a soft music bed (made here, no licence needed) ducks under the voice, plus a click
+sound. If no voice is available the video is made with captions + music only (`narrated: False` in the result).
+
+Built straight from the pet's files (look frames, stills, clips) with Pillow + ffmpeg: sharp, deterministic, no
+browser, no AI cost except the voice (~1c per video; lines are cached, so re-renders are free).
+
+    python3 -m petgen.promo <pet dir or pet.zip> out.mp4 [--trick stand] [--name Chunky] [--sex male]
 """
-import argparse, json, math, os, shutil, subprocess, tempfile, zipfile
+import argparse, hashlib, json, math, os, shutil, subprocess, tempfile, time, zipfile
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-W, H, FPS = 1080, 1920, 30
-FONTS = os.path.join(os.path.dirname(__file__), 'fonts')
+W, H, FPS, SR = 1080, 1920, 30, 48000
+HERE = os.path.dirname(__file__)
+FONTS = os.path.join(HERE, 'fonts')
+ASSETS = os.path.join(HERE, 'promo_assets')
 SITE = 'desktopsidekicks.com'
-P = 780                      # pet square on screen (px)
-PX, PY = W - P + 40, 1560 - P     # pet square top-left: bottom-right corner, above the platforms' bottom UI band
-APP_W = 400                  # the app's pet window at Normal size: the engine's gaze maths is in those pixels
-FADE = 0.28                  # crossfade between clips (the engine's FADE_MS)
+P = 1000                        # pet square on screen (px); the pet sits in its lower middle
+PX = W - P + 150                # square left: the pet's body ends up in the bottom-right, like the app
+GROUND = 1690                   # where the pet's paws meet the desktop (just above the dock)
+PY = GROUND - int(0.96 * P)
+APP_W = 400                     # the app's pet window at Normal size: the engine's gaze maths is in those pixels
+FADE = 0.28                     # crossfade between clips (the engine's FADE_MS)
+TTS_CACHE = os.environ.get('PROMO_TTS_CACHE', os.path.expanduser('~/.cache/petgen/tts'))
+VOICE = os.environ.get('PROMO_VOICE', 'coral')
 
 
 def font(name, size):
     return ImageFont.truetype(os.path.join(FONTS, name), size)
+
+
+def ease(t):
+    t = min(1.0, max(0.0, t))
+    return t * t * (3 - 2 * t)
+
+
+def ease_out(t):
+    t = min(1.0, max(0.0, t))
+    return 1 - (1 - t) ** 3
 
 
 # ------------------------------------------------------------------ pet files
@@ -37,12 +59,13 @@ class Pet:
         self.look = self.m['look']
         self.head = self.m.get('head', {'x': 0.5, 'y': 0.45})
         self.labels = self.m.get('labels') or {}
-        self.stills = {k: self._img(f'stills/{k}.webp') for k in ('sit', 'sleep') if os.path.exists(os.path.join(src, f'stills/{k}.webp'))}
+        self.stills = {k: self._img(f'stills/{k}.webp') for k in ('sit', 'sleep')
+                       if os.path.exists(os.path.join(src, f'stills/{k}.webp'))}
         self._look_cache, self._clips = {}, {}
 
     def _img(self, rel):
         im = Image.open(os.path.join(self.dir, rel)).convert('RGBA')
-        return im.resize((P, P), Image.LANCZOS) if im.size[0] == self.look['frame'] else im
+        return im.resize((P, P), Image.LANCZOS)
 
     def look_frame(self, r, c):
         """look frame r_c placed in a full transparent P x P square (as the engine draws it)"""
@@ -55,8 +78,11 @@ class Pet:
             self._look_cache[(r, c)] = sq
         return self._look_cache[(r, c)]
 
+    def has_clip(self, name):
+        return os.path.exists(os.path.join(self.dir, f'clips/{name}.webm'))
+
     def clip(self, name):
-        """all frames of a clip as P x P RGBA images (VP9 alpha needs the libvpx decoder)"""
+        """(frames as P x P RGBA images, fps); VP9 alpha needs the libvpx decoder"""
         if name not in self._clips:
             path = os.path.join(self.dir, f'clips/{name}.webm')
             f = self.look['frame']
@@ -67,7 +93,8 @@ class Pet:
             fps = 24.0
             try:
                 fr = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
-                                     'stream=r_frame_rate', '-of', 'csv=p=0', path], capture_output=True, text=True).stdout.strip()
+                                     'stream=r_frame_rate', '-of', 'csv=p=0', path], capture_output=True,
+                                    text=True).stdout.strip()
                 a, b = fr.split('/')
                 fps = float(a) / float(b)
             except Exception:  # noqa: BLE001
@@ -75,8 +102,9 @@ class Pet:
             self._clips[name] = ([Image.fromarray(a).resize((P, P), Image.LANCZOS) for a in arr], fps)
         return self._clips[name]
 
-    def has_clip(self, name):
-        return os.path.exists(os.path.join(self.dir, f'clips/{name}.webm'))
+    def clip_len(self, name):
+        frames, fps = self.clip(name)
+        return len(frames) / fps
 
     def close(self):
         if self.tmp:
@@ -84,80 +112,152 @@ class Pet:
 
 
 # ------------------------------------------------------------------ the desktop
-def wallpaper():
-    """a soft, generic 'modern OS' wallpaper: dusk gradient with blurred colour blobs"""
-    y = np.linspace(0, 1, H)[:, None]
-    top, bot = np.array([46, 58, 112]), np.array([233, 150, 122])
-    base = (top + (bot - top) * (y ** 1.2)[..., None]) * np.ones((1, W, 1))
-    im = Image.fromarray(base.astype(np.uint8), 'RGB').convert('RGBA')
-    blobs = Image.new('RGBA', (W, H))
-    d = ImageDraw.Draw(blobs)
-    for (cx, cy, r, col) in [(180, 520, 420, (120, 92, 200, 150)), (930, 880, 460, (255, 170, 120, 120)),
-                             (420, 1500, 520, (250, 120, 150, 110)), (860, 260, 300, (90, 150, 230, 120))]:
-        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=col)
-    im.alpha_composite(blobs.filter(ImageFilter.GaussianBlur(160)))
-    return im
+def _ss(draw_fn, w, h, s=3):
+    """draw at s x size and scale down: smooth anti-aliased icons"""
+    big = Image.new('RGBA', (w * s, h * s))
+    draw_fn(ImageDraw.Draw(big), s)
+    return big.resize((w, h), Image.LANCZOS)
 
 
-def window(x0, y0, x1, y1, title, body):
-    """a generic app window with a drop shadow; body(draw, x0, y0, x1, y1) fills the content area"""
+def folder_icon(size=150):
+    def d(dr, s):
+        w, h = size * s, size * s
+        tab = (0.10 * w, 0.20 * h, 0.46 * w, 0.34 * h)
+        dr.rounded_rectangle(tab, 0.05 * w, fill=(84, 158, 236, 255))
+        dr.rounded_rectangle((0.06 * w, 0.27 * h, 0.94 * w, 0.84 * h), 0.07 * w, fill=(84, 158, 236, 255))
+        dr.rounded_rectangle((0.06 * w, 0.35 * h, 0.94 * w, 0.86 * h), 0.07 * w, fill=(118, 186, 250, 255))
+        dr.line((0.06 * w, 0.36 * h, 0.94 * w, 0.36 * h), fill=(160, 210, 255, 255), width=int(0.012 * w))
+    return _ss(d, size, size)
+
+
+def doc_icon(size=150, badge=None, badge_col=(229, 72, 72)):
+    def d(dr, s):
+        w, h = size * s, size * s
+        x0, y0, x1, y1 = 0.22 * w, 0.10 * h, 0.78 * w, 0.90 * h
+        fold = 0.16 * w
+        dr.polygon([(x0, y0), (x1 - fold, y0), (x1, y0 + fold), (x1, y1), (x0, y1)], fill=(252, 252, 252, 255))
+        dr.polygon([(x1 - fold, y0), (x1 - fold, y0 + fold), (x1, y0 + fold)], fill=(214, 216, 224, 255))
+        for i in range(6):
+            yy = y0 + 0.24 * h + i * 0.075 * h
+            dr.rounded_rectangle((x0 + 0.06 * w, yy, x1 - 0.06 * w - (0.12 * w if i % 3 == 2 else 0), yy + 0.022 * h),
+                                 0.01 * w, fill=(205, 208, 218, 255))
+        if badge:
+            dr.rounded_rectangle((x0 - 0.04 * w, 0.66 * h, x0 + 0.34 * w, 0.80 * h), 0.03 * w, fill=badge_col + (255,))
+            f = font('InterDisplay-Bold.otf', int(0.10 * h))
+            tw = dr.textlength(badge, font=f)
+            dr.text((x0 + 0.15 * w - tw / 2, 0.665 * h), badge, font=f, fill=(255, 255, 255, 255))
+    return _ss(d, size, size)
+
+
+def image_icon(size=150):
+    def d(dr, s):
+        w, h = size * s, size * s
+        x0, y0, x1, y1 = 0.12 * w, 0.22 * h, 0.88 * w, 0.78 * h
+        dr.rounded_rectangle((x0, y0, x1, y1), 0.03 * w, fill=(255, 255, 255, 255))
+        ix0, iy0, ix1, iy1 = x0 + 0.04 * w, y0 + 0.04 * h, x1 - 0.04 * w, y1 - 0.04 * h
+        dr.rectangle((ix0, iy0, ix1, iy1), fill=(150, 200, 240, 255))
+        dr.polygon([(ix0, iy1), (ix0 + 0.25 * w, iy0 + 0.22 * h), (ix0 + 0.45 * w, iy1)], fill=(90, 150, 110, 255))
+        dr.polygon([(ix0 + 0.28 * w, iy1), (ix0 + 0.50 * w, iy0 + 0.12 * h), (ix1, iy1)], fill=(70, 125, 95, 255))
+        dr.ellipse((ix1 - 0.17 * w, iy0 + 0.04 * h, ix1 - 0.07 * w, iy0 + 0.14 * h), fill=(255, 226, 120, 255))
+    return _ss(d, size, size)
+
+
+def desktop_icons(im):
+    """faded folders and files, like a real (a little messy) desktop"""
     layer = Image.new('RGBA', (W, H))
-    sh = Image.new('RGBA', (W, H))
-    ImageDraw.Draw(sh).rounded_rectangle((x0 + 6, y0 + 22, x1 + 6, y1 + 30), 26, fill=(0, 0, 0, 110))
-    layer.alpha_composite(sh.filter(ImageFilter.GaussianBlur(28)))
+    f = font('Inter-SemiBold.otf', 25)
+    items = [  # (x centre, y top, icon, label)
+        (125, 150, folder_icon(), 'Work'),
+        (125, 360, folder_icon(), 'Photos'),
+        (125, 570, doc_icon(badge='PDF'), 'Invoice-Dec.pdf'),
+        (125, 780, folder_icon(), 'Taxes 2026'),
+        (125, 990, image_icon(), 'Screenshot\n2026-12-10.png'),
+        (955, 150, folder_icon(), 'Projects'),
+        (955, 360, doc_icon(badge='DOC', badge_col=(52, 110, 230)), 'Notes.docx'),
+        (955, 570, folder_icon(), 'Downloads'),
+    ]
     d = ImageDraw.Draw(layer)
-    d.rounded_rectangle((x0, y0, x1, y1), 24, fill=(250, 250, 252, 255))
-    d.rounded_rectangle((x0, y0, x1, y0 + 74), 24, fill=(236, 236, 240, 255))
-    d.rectangle((x0, y0 + 50, x1, y0 + 74), fill=(236, 236, 240, 255))
-    d.line((x0, y0 + 74, x1, y0 + 74), fill=(215, 215, 222, 255), width=2)
-    for i, c in enumerate([(255, 95, 87), (254, 188, 46), (40, 200, 64)]):
-        cx = x0 + 40 + i * 38
-        d.ellipse((cx - 12, y0 + 25, cx + 12, y0 + 49), fill=c + (255,))
-    t = font('Inter-SemiBold.otf', 30)
-    tw = d.textlength(title, font=t)
-    d.text(((x0 + x1 - tw) / 2, y0 + 20), title, font=t, fill=(70, 70, 80, 255))
-    body(d, x0, y0 + 74, x1, y1)
-    return layer
+    for cx, y, icon, label in items:
+        layer.alpha_composite(icon, (cx - 75, y))
+        for i, line in enumerate(label.split('\n')):
+            tw = d.textlength(line, font=f)
+            x, ty = cx - tw / 2, y + 156 + i * 32
+            d.text((x + 1, ty + 2), line, font=f, fill=(0, 0, 0, 120))
+            d.text((x, ty), line, font=f, fill=(255, 255, 255, 255))
+    layer.putalpha(layer.getchannel('A').point(lambda a: int(a * 0.62)))      # faded into the background
+    im.alpha_composite(layer)
 
 
-def doc_body(d, x0, y0, x1, y1):
-    d.text((x0 + 56, y0 + 50), 'Weekly plan', font=font('InterDisplay-Bold.otf', 54), fill=(30, 30, 40, 255))
-    y = y0 + 150
-    widths = [0.92, 0.85, 0.6, None, 0.9, 0.95, 0.7, None, 0.88, 0.8, 0.5]
-    for w in widths:
-        if w is None:
-            y += 34
-            continue
-        d.rounded_rectangle((x0 + 56, y, x0 + 56 + (x1 - x0 - 112) * w, y + 18), 9, fill=(212, 214, 224, 255))
-        y += 46
-
-
-def note_body(d, x0, y0, x1, y1):
-    d.rectangle((x0, y0, x1, y1 - 24), fill=(255, 243, 176, 255))
-    d.rounded_rectangle((x0, y1 - 48, x1, y1), 24, fill=(255, 243, 176, 255))
-    f = font('Inter-Medium.otf', 32)
-    for i, line in enumerate(['- walk the dog', '- buy treats', '- ship it!']):
-        d.text((x0 + 30, y0 + 30 + i * 52), line, font=f, fill=(90, 74, 20, 255))
+def frosted(im, box, radius, tint=(255, 255, 255, 60), blur=30):
+    """glass panel: blurred wallpaper under a light tint, with a fine edge"""
+    x0, y0, x1, y1 = box
+    region = im.crop(box).filter(ImageFilter.GaussianBlur(blur))
+    mask = Image.new('L', region.size)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, x1 - x0 - 1, y1 - y0 - 1), radius, fill=255)
+    panel = Image.alpha_composite(region, Image.new('RGBA', region.size, tint))
+    im.paste(panel, (x0, y0), mask)
+    ImageDraw.Draw(im).rounded_rectangle(box, radius, outline=(255, 255, 255, 90), width=2)
 
 
 def menubar(im):
+    frosted(im, (0, 0, W, 58), 0, tint=(255, 255, 255, 55), blur=24)
     d = ImageDraw.Draw(im)
-    bar = Image.new('RGBA', (W, 56), (255, 255, 255, 70))
-    im.alpha_composite(bar)
-    f = font('Inter-SemiBold.otf', 26)
+    f, fb = font('Inter-SemiBold.otf', 26), font('InterDisplay-Bold.otf', 27)
     x = 34
-    for item in ['Desktop', 'File', 'Edit', 'View', 'Window', 'Help']:
-        d.text((x, 13), item, font=f, fill=(255, 255, 255, 235))
-        x += d.textlength(item, font=f) + 34
-    clock = 'Tue 9:41'
-    d.text((W - 34 - d.textlength(clock, font=f), 13), clock, font=f, fill=(255, 255, 255, 235))
+    for i, item in enumerate(['Desktop', 'File', 'Edit', 'View', 'Window', 'Help']):
+        d.text((x, 14), item, font=fb if i == 0 else f, fill=(255, 255, 255, 240))
+        x += d.textlength(item, font=fb if i == 0 else f) + 32
+    clock = 'Tue Dec 9  9:41 AM'
+    cx = W - 34 - d.textlength(clock, font=f)
+    d.text((cx, 14), clock, font=f, fill=(255, 255, 255, 240))
+    # battery + wifi glyphs
+    bx = cx - 70
+    d.rounded_rectangle((bx, 20, bx + 40, 40), 5, outline=(255, 255, 255, 230), width=2)
+    d.rectangle((bx + 4, 24, bx + 30, 36), fill=(255, 255, 255, 230))
+    d.rectangle((bx + 41, 26, bx + 44, 34), fill=(255, 255, 255, 230))
+    wx, wy = bx - 34, 40
+    for r in (20, 13, 6):
+        d.arc((wx - r, wy - r, wx + r, wy + r), 225, 315, fill=(255, 255, 255, 230), width=3)
+
+
+def dock(im):
+    icons = [((255, 94, 87), (255, 159, 67)), ((72, 140, 255), (110, 200, 255)), ((52, 199, 89), (160, 230, 120)),
+             ((175, 82, 222), (255, 120, 200)), ((255, 204, 0), (255, 149, 0)), ((90, 100, 120), (150, 160, 180)),
+             ((0, 180, 200), (90, 230, 200))]
+    n, s, gap = len(icons), 104, 22
+    w = n * s + (n + 1) * gap
+    x0, y0 = (W - w) // 2, 1732
+    frosted(im, (x0, y0, x0 + w, y0 + s + 2 * gap), 40, tint=(255, 255, 255, 70), blur=30)
+    for i, (c0, c1) in enumerate(icons):
+        def d(dr, k, c0=c0, c1=c1):
+            for yy in range(s * k):
+                a = yy / (s * k)
+                col = tuple(int(c0[j] + (c1[j] - c0[j]) * a) for j in range(3)) + (255,)
+                dr.line((0, yy, s * k, yy), fill=col)
+            m = Image.new('L', (s * k, s * k))
+            return m
+        ic = _ss(lambda dr, k: d(dr, k), s, s)
+        mask = _ss(lambda dr, k: dr.rounded_rectangle((0, 0, s * k - 1, s * k - 1), 24 * k, fill=(255, 255, 255, 255)), s, s)
+        ic.putalpha(mask.getchannel('A'))
+        gl = ImageDraw.Draw(ic)                      # a simple white glyph per app
+        g = i % 4
+        if g == 0:
+            gl.rounded_rectangle((28, 34, 76, 70), 8, outline=(255, 255, 255, 235), width=5)
+        elif g == 1:
+            gl.ellipse((30, 30, 74, 74), outline=(255, 255, 255, 235), width=5)
+        elif g == 2:
+            gl.polygon([(40, 30), (74, 52), (40, 74)], fill=(255, 255, 255, 235))
+        else:
+            for k in range(3):
+                gl.rounded_rectangle((30, 34 + k * 14, 74, 42 + k * 14), 4, fill=(255, 255, 255, 235))
+        im.alpha_composite(ic, (x0 + gap + i * (s + gap), y0 + gap))
 
 
 def desktop():
-    im = wallpaper()
-    im.alpha_composite(window(60, 420, 860, 1180, 'Weekly plan.doc', doc_body))
-    im.alpha_composite(window(640, 760, 1010, 1130, 'Notes', note_body))
+    im = Image.open(os.path.join(ASSETS, 'wallpaper.jpg')).convert('RGBA').resize((W, H), Image.LANCZOS)
+    desktop_icons(im)
     menubar(im)
+    dock(im)
     return im
 
 
@@ -166,204 +266,456 @@ def shadow():
     sh = Image.new('RGBA', (P, P))
     d = ImageDraw.Draw(sh)
     cx, cy = P / 2, P * 0.96
-    d.ellipse((cx - P * 0.34, cy - P * 0.04, cx + P * 0.34, cy + P * 0.04), fill=(0, 0, 0, 80))
-    return sh.filter(ImageFilter.GaussianBlur(18))
+    d.ellipse((cx - P * 0.30, cy - P * 0.035, cx + P * 0.30, cy + P * 0.035), fill=(20, 10, 30, 95))
+    return sh.filter(ImageFilter.GaussianBlur(20))
 
 
-def cursor_sprite():
-    s = 2.2
+def cursor_sprite(scale=1.0):
     pts = [(0, 0), (0, 17), (4.2, 13), (7, 19.5), (9.6, 18.4), (6.9, 12.2), (12.4, 12.2)]
-    pts = [(4 + x * s * 1.6, 4 + y * s * 1.6) for x, y in pts]
-    im = Image.new('RGBA', (80, 90))
-    sh = Image.new('RGBA', (80, 90))
-    ImageDraw.Draw(sh).polygon([(x + 3, y + 5) for x, y in pts], fill=(0, 0, 0, 120))
-    im.alpha_composite(sh.filter(ImageFilter.GaussianBlur(4)))
-    d = ImageDraw.Draw(im)
-    d.polygon(pts, fill=(255, 255, 255, 255))
-    d.line(pts + [pts[0]], fill=(0, 0, 0, 255), width=3, joint='curve')
-    return im
+    k = 3.4 * scale
+
+    def d(dr, s):
+        q = [((6 + x * k) * s, (6 + y * k) * s) for x, y in pts]
+        dr.polygon(q, fill=(0, 0, 0, 255))
+        cxq = sum(x for x, _ in q) / len(q)
+        cyq = sum(y for _, y in q) / len(q)
+        inner = [(cxq + (x - cxq) * 0.80, cyq + (y - cyq) * 0.84) for x, y in q]
+        dr.polygon(inner, fill=(255, 255, 255, 255))
+    im = _ss(d, 70, 90)
+    out = Image.new('RGBA', (70, 90))
+    sh = im.getchannel('A').filter(ImageFilter.GaussianBlur(4)).point(lambda a: int(a * 0.45))
+    out.paste((0, 0, 0, 255), (3, 5), sh)
+    out.alpha_composite(im)
+    return out
 
 
-def caption(im, text, y, alpha=1.0, size=58):
-    """TikTok-style caption: dark text on a white rounded box, centred"""
-    if alpha <= 0 or not text:
+# ------------------------------------------------------------------ voice + captions
+def tts(text, log=print):
+    """narration line -> mp3 path (cached by voice + text), or None when no voice model answers"""
+    os.makedirs(TTS_CACHE, exist_ok=True)
+    key = hashlib.sha1(f'{VOICE}|{text}'.encode()).hexdigest()[:16]
+    path = os.path.join(TTS_CACHE, f'{key}.mp3')
+    if os.path.exists(path) and os.path.getsize(path) > 1000:
+        return path
+    try:
+        import requests
+    except ImportError:
+        return None
+    sess = requests.Session()
+    sess.headers['Authorization'] = 'Bearer ' + os.environ.get('GPTPROTO_API_KEY', 'proxy-injected')
+    for attempt in range(3):
+        for model in ('gpt-4o-mini-tts', 'tts-1-hd', 'tts-1'):
+            body = {'model': model, 'voice': VOICE, 'input': text, 'response_format': 'mp3'}
+            if model == 'gpt-4o-mini-tts':
+                body['instructions'] = ('Warm, upbeat and natural, like a friend excitedly showing off their pet '
+                                        'in a short social video. Conversational, not salesy.')
+            try:
+                r = sess.post('https://gptproto.com/v1/audio/speech', json=body, timeout=60)
+            except Exception as e:  # noqa: BLE001
+                log(f'  voice: {model}: {e}')
+                continue
+            if r.ok and len(r.content) > 1000:
+                open(path, 'wb').write(r.content)
+                return path
+            log(f'  voice: {model} {r.status_code}')
+        time.sleep(4 * (attempt + 1))
+    return None
+
+
+def audio_of(path):
+    """mp3 -> mono float32 at SR"""
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-f', 'f32le', '-ac', '1', '-ar', str(SR), '-'],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.float32).copy()
+
+
+class Line:
+    """one narration beat: text, start time, length, word timings (for the captions)"""
+    def __init__(self, text, audio=None, caption=None):
+        self.text, self.audio = text, audio
+        self.caption = caption or text
+        self.dur = len(audio) / SR if audio is not None else max(1.4, len(text) / 15.0)
+        self.t = 0.0
+        words = self.caption.split()
+        weights = [len(w) + 2 for w in words]
+        tot, acc = sum(weights), 0
+        self.words = []
+        for w, wt in zip(words, weights):
+            self.words.append((w, acc / tot * self.dur * 0.94))
+            acc += wt
+
+
+def word_caption(im, line, t, y, size=76):
+    """captions like the editing apps: bold white words with a dark outline, the spoken word in the brand yellow,
+    words popping in as they're said"""
+    lt = t - line.t
+    if lt < 0 or lt > line.dur + 0.5:
         return
     f = font('InterDisplay-Bold.otf', size)
-    layer = Image.new('RGBA', (W, H))
-    d = ImageDraw.Draw(layer)
-    lines = text.split('\n')
-    lh = size * 1.22
-    widths = [d.textlength(l, font=f) for l in lines]
-    bw, bh = max(widths) + 70, lh * len(lines) + 44
-    x0 = (W - bw) / 2
-    d.rounded_rectangle((x0, y, x0 + bw, y + bh), 28, fill=(255, 255, 255, 245))
-    for i, l in enumerate(lines):
-        d.text(((W - widths[i]) / 2, y + 20 + i * lh), l, font=f, fill=(20, 20, 28, 255))
-    if alpha < 1:
-        layer.putalpha(layer.getchannel('A').point(lambda a: int(a * alpha)))
-    im.alpha_composite(layer)
+    d = ImageDraw.Draw(im)
+    words = line.words
+    space = d.textlength(' ', font=f)
+    rows, row, wsum = [], [], 0
+    for i, (w, _) in enumerate(words):        # wrap to ~900 px
+        ww = d.textlength(w, font=f)
+        if row and wsum + space + ww > 900:
+            rows.append(row)
+            row, wsum = [], 0
+        row.append(i)
+        wsum += ww + (space if len(row) > 1 else 0)
+    rows.append(row)
+    lh = size * 1.18
+    out_a = 1 - ease((lt - line.dur - 0.15) / 0.3)
+    current = max([i for i, (_, wt) in enumerate(words) if wt <= lt] or [0])
+    layer = Image.new('RGBA', (W, int(lh * len(rows) + 60)))
+    ld = ImageDraw.Draw(layer)
+    for r, idxs in enumerate(rows):
+        widths = [ld.textlength(words[i][0], font=f) for i in idxs]
+        x = (W - (sum(widths) + space * (len(idxs) - 1))) / 2
+        for i, ww in zip(idxs, widths):
+            wt = words[i][1]
+            if lt >= wt - 0.02:
+                pop = ease_out((lt - wt + 0.02) / 0.16)
+                yy = 20 + r * lh + (1 - pop) * 18
+                col = (255, 210, 94, 255) if i == current and lt < line.dur + 0.05 else (255, 255, 255, 255)
+                ld.text((x, yy), words[i][0], font=f, fill=col, stroke_width=7, stroke_fill=(20, 16, 30, 255))
+            x += ww + space
+    if out_a < 1:
+        layer.putalpha(layer.getchannel('A').point(lambda a: int(a * out_a)))
+    sh = layer.getchannel('A').filter(ImageFilter.GaussianBlur(10)).point(lambda a: int(a * 0.35))
+    im.paste((0, 0, 0, 255), (0, y + 6), sh)
+    im.alpha_composite(layer, (0, y))
+
+
+# ------------------------------------------------------------------ music + sound
+def music_bed(seconds):
+    """a soft, warm chord loop (I-V-vi-IV in D, 84 bpm): sine pads + a gentle pluck arpeggio, quiet; generated
+    here so there's no licence question. Creators can still swap in a trending sound."""
+    n = int(seconds * SR)
+    t = np.arange(n) / SR
+    out = np.zeros(n, np.float32)
+    beat = 60 / 84
+    bar = beat * 4
+    chords = [[62, 66, 69], [57, 61, 64], [59, 62, 66], [55, 59, 62]]       # D, A, Bm, G
+    hz = lambda m: 440 * 2 ** ((m - 69) / 12)
+    for b in range(int(seconds / bar) + 1):
+        c = chords[b % 4]
+        s0, s1 = int(b * bar * SR), min(n, int((b + 1) * bar * SR + 0.6 * SR))
+        if s0 >= n:
+            break
+        tt = t[s0:s1] - b * bar
+        env = np.minimum(1, tt / 0.5) * np.exp(-np.maximum(0, tt - bar) * 4)
+        for m in c:
+            f0 = hz(m - 12)
+            out[s0:s1] += 0.05 * env * (np.sin(2 * np.pi * f0 * tt) + 0.3 * np.sin(2 * np.pi * 2 * f0 * tt))
+        out[s0:s1] += 0.06 * env * np.sin(2 * np.pi * hz(c[0] - 24) * tt)
+        for k in range(8):                                   # pluck arpeggio, eighth notes
+            ps = int((b * bar + k * beat / 2) * SR)
+            if ps >= n:
+                break
+            m = c[[0, 1, 2, 1][k % 4]] + 12
+            pl = np.arange(min(int(0.7 * SR), n - ps)) / SR
+            tone = np.sin(2 * np.pi * hz(m) * pl) * np.exp(-pl * 6) * 0.05
+            out[ps:ps + len(pl)] += tone
+    # a little room: two soft echoes
+    for dl, g in ((0.19, 0.25), (0.37, 0.12)):
+        k = int(dl * SR)
+        out[k:] += g * out[:-k].copy()
+    fade = int(1.5 * SR)
+    out[:int(0.4 * SR)] *= np.linspace(0, 1, int(0.4 * SR))
+    out[-fade:] *= np.linspace(1, 0, fade)
+    return out
+
+
+def click_sound():
+    tt = np.arange(int(0.06 * SR)) / SR
+    return (0.35 * np.sin(2 * np.pi * 2400 * tt) * np.exp(-tt * 90) + 0.25 * np.random.default_rng(1).normal(0, 1, len(tt)) * np.exp(-tt * 160)).astype(np.float32)
 
 
 # ------------------------------------------------------------------ the script
-def ease(t):
-    t = min(1, max(0, t))
-    return t * t * (3 - 2 * t)
+def pronouns(sex, species):
+    if sex == 'female':
+        return {'he': 'she', 'him': 'her', 'He': 'She'}
+    if sex == 'male':
+        return {'he': 'he', 'him': 'him', 'He': 'He'}
+    return {'he': 'they', 'him': 'them', 'He': 'They'}
 
 
-def path_point(keys, t):
-    """cursor position at time t on smooth moves between (time, x, y) keys (eased segments)"""
+def catmull(keys, t):
+    """smooth cursor path through (time, x, y) keys: Catmull-Rom in space, eased in time"""
     if t <= keys[0][0]:
         return keys[0][1:]
-    for (t0, x0, y0), (t1, x1, y1) in zip(keys, keys[1:]):
+    for i in range(len(keys) - 1):
+        t0, t1 = keys[i][0], keys[i + 1][0]
         if t <= t1:
-            a = ease((t - t0) / (t1 - t0)) if t1 > t0 else 1
-            return x0 + (x1 - x0) * a, y0 + (y1 - y0) * a
+            u = ease((t - t0) / (t1 - t0)) if t1 > t0 else 1
+            p0 = keys[max(0, i - 1)][1:]
+            p1, p2 = keys[i][1:], keys[i + 1][1:]
+            p3 = keys[min(len(keys) - 1, i + 2)][1:]
+            return tuple(0.5 * ((2 * p1[j]) + (-p0[j] + p2[j]) * u + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * u * u
+                                + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * u ** 3) for j in range(2))
     return keys[-1][1:]
 
 
-def render(pet_src, out, trick='stand', name=None, hook=None):
+def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music=True, log=print):
     pet = Pet(pet_src)
     name = name or pet.m.get('name') or 'My pet'
+    species = pet.m.get('species', 'dog')
+    pr = pronouns(sex, species)
     if not pet.has_clip(trick):
         trick = next((c for c in ('stand', 'wag', 'puppy', 'bark') if pet.has_clip(c)), None)
-    trick_label = (pet.labels.get(trick) or {'stand': 'Stand up', 'wag': 'Happy wiggle', 'puppy': 'Puppy eyes',
-                                               'bark': 'Bark'}.get(trick, 'Tricks')) if trick else None
-    bg, sh, cur = desktop(), shadow(), cursor_sprite()
-    hx, hy = PX + pet.head['x'] * P, PY + pet.head['y'] * P
-
-    # timeline (s): follow the mouse, click -> trick, mouse rests -> falls asleep, end card
-    T_FOLLOW = 6.6
-    t_trick = T_FOLLOW + 0.5
-    trick_len = len(pet.clip(trick)[0]) / pet.clip(trick)[1] if trick else 0
-    t_rest = t_trick + trick_len + 0.6
     sleepy = pet.has_clip('fall_asleep')
-    t_sleep = t_rest + 1.0
-    sleep_len = (len(pet.clip('fall_asleep')[0]) / pet.clip('fall_asleep')[1]) if sleepy else 0
-    t_end = t_sleep + sleep_len + 1.2
-    total = t_end + 3.0
 
-    keys = [(0.0, 560, 1250), (1.2, 160, 470), (2.4, 950, 400), (3.5, 230, 1180), (4.6, 330, 1780),
-            (5.6, 120, 640), (T_FOLLOW, hx - 40, hy + 120),                   # ...onto the pet, click
-            (t_trick + 0.9, hx - 40, hy + 120), (t_trick + 1.8, 330, 520),    # away while the trick plays
-            (t_rest, 300, 560)]                                               # and rests: nap time
-    clicks = [T_FOLLOW + 0.15]
+    # narration beats (spoken text, caption text)
+    beats = {
+        'hook': (f'Meet {name}. {pr["He"]} lives on my desktop now.', None),
+        'follow': (f'{pr["He"]} follows my mouse, everywhere.', None),
+        'trick': (f'Give {pr["him"]} a click, and {pr["he"]} does tricks.', None),
+        'nap': (f'And when I take a break, so does {pr["he"]}.', None),
+        'end': ('Turn your pet into a desktop buddy, from just four photos. At desktop sidekicks dot com.',
+                'Turn your pet into a desktop buddy, from just 4 photos.'),
+    }
+    if not trick:
+        beats.pop('trick')
+    if not sleepy:
+        beats.pop('nap')
+    lines, narrated = {}, narrate
+    for k, (spoken, cap) in beats.items():
+        a = None
+        if narrate:
+            p = tts(spoken, log)
+            if p:
+                a = audio_of(p)
+            else:
+                narrated = False
+        lines[k] = Line(spoken, a, cap)
+    if not narrated:          # all or nothing: half a voice-over sounds broken
+        lines = {k: Line(v.text, None, v.caption) for k, v in lines.items()}
 
-    u, v, vu, vv = 2.0, 1.0, 0.0, 0.0
-    lc = lr = None
+    # timeline (s)
+    L = lines
+    L['hook'].t = 0.35
+    L['follow'].t = L['hook'].t + L['hook'].dur + 0.35
+    t_click = max(6.4, L['follow'].t + L['follow'].dur + 0.3)
+    t_trick = t_click + 0.45
+    trick_len = pet.clip_len(trick) if trick else 0
+    if 'trick' in L:
+        L['trick'].t = t_click + 0.1
+    t_rest = t_trick + max(trick_len, (L['trick'].dur + 0.2) if 'trick' in L else 0) + 0.3
+    t_sleep = t_rest + 0.9
+    sleep_len = pet.clip_len('fall_asleep') if sleepy else 0
+    if 'nap' in L:
+        L['nap'].t = t_rest + 0.15
+    t_end = max(t_sleep + sleep_len + 0.5, (L['nap'].t + L['nap'].dur + 0.4) if 'nap' in L else 0, t_rest + 1)
+    L['end'].t = t_end + 0.45
+    total = L['end'].t + L['end'].dur + 1.4
+
+    bg, sh = desktop(), shadow()
+    cur, cur_press = cursor_sprite(), cursor_sprite(0.86)
+    hx, hy = PX + pet.head['x'] * P, PY + pet.head['y'] * P
+    f1 = t_click
+    keys = [(0.0, 560, 1050), (0.22 * f1, 230, 330), (0.42 * f1, 880, 260), (0.60 * f1, 260, 1050),
+            (0.78 * f1, 420, 1560), (0.90 * f1, 200, 700), (f1, hx - 30, hy + 150),
+            (t_trick + 0.6, hx - 30, hy + 150), (t_trick + 1.6, 380, 520), (t_rest, 360, 560)]
+
+    # head tracking (the engine's maths: drawGaze)
     M = pet.look
     vs = M.get('v') if M.get('v') and len(M['v']) == M['rows'] else None
+    st = {'u': 2.0, 'v': 1.0, 'vu': 0.0, 'vv': 0.0, 'lc': None, 'lr': None}
 
-    def row_at(vv_):
+    def row_at(v):
         if not vs:
-            return vv_ / 2 * (M['rows'] - 1)
-        if vv_ <= vs[0]:
+            return v / 2 * (M['rows'] - 1)
+        if v <= vs[0]:
             return 0
         for r in range(1, len(vs)):
-            if vv_ <= vs[r]:
-                return r - 1 + (vv_ - vs[r - 1]) / (vs[r] - vs[r - 1])
+            if v <= vs[r]:
+                return r - 1 + (v - vs[r - 1]) / (vs[r] - vs[r - 1])
         return len(vs) - 1
 
-    def clip_frame(name_, t):
-        frames, fps = pet.clip(name_)
-        return frames[min(len(frames) - 1, int(t * fps))]
-
-    def gaze_frame(t, cx, cy, centre):
-        nonlocal u, v, vu, vv, lc, lr
+    def gaze_frame(cx, cy, centre):
         tu, tv = 2.0, 1.0
         if not centre:
-            k_px = APP_W / P                       # our pet is bigger than the app's: same angles
+            k_px = APP_W / P
             dx, dy = (cx - hx) * k_px, (cy - hy) * k_px
             near = math.hypot(dx / APP_W, dy / APP_W)
             k = min(1, max(0, (near - 0.12) / 0.18))
             tu = 2 + 2 * math.tanh(dx / 380) * k
             tv = 1 + math.tanh(dy / 260) * k
-        dt, w = 1 / FPS, (30 if centre else 24)
-        for _ in range(4):                         # spring in 4 substeps per frame (stable at 30 fps)
-            h = dt / 4
-            vu += (w * w * (tu - u) - 2 * w * vu) * h
-            vv += (w * w * (tv - v) - 2 * w * vv) * h
-            u = min(4, max(0, u + vu * h))
-            v = min(2, max(0, v + vv * h))
-        x = u / 4 * (M['cols'] - 1)
-        y = row_at(v)
-        lc = lc if lc is not None and abs(x - lc) < 0.85 else round(x)
-        lr = lr if lr is not None and abs(y - lr) < 0.75 else round(y)
-        return pet.look_frame(int(lr), int(lc))
+        w = 30 if centre else 24
+        for _ in range(4):
+            h_ = 1 / FPS / 4
+            st['vu'] += (w * w * (tu - st['u']) - 2 * w * st['vu']) * h_
+            st['vv'] += (w * w * (tv - st['v']) - 2 * w * st['vv']) * h_
+            st['u'] = min(4, max(0, st['u'] + st['vu'] * h_))
+            st['v'] = min(2, max(0, st['v'] + st['vv'] * h_))
+        x, y = st['u'] / 4 * (M['cols'] - 1), row_at(st['v'])
+        st['lc'] = st['lc'] if st['lc'] is not None and abs(x - st['lc']) < 0.85 else round(x)
+        st['lr'] = st['lr'] if st['lr'] is not None and abs(y - st['lr']) < 0.75 else round(y)
+        return pet.look_frame(int(st['lr']), int(st['lc']))
+
+    def clip_frame(nm, t):
+        frames, fps = pet.clip(nm)
+        return frames[min(len(frames) - 1, int(t * fps))]
+
+    def state(tt):
+        if trick and t_trick <= tt < t_trick + trick_len:
+            return ('clip', trick, tt - t_trick)
+        if sleepy and t_sleep <= tt < t_sleep + sleep_len:
+            return ('clip', 'fall_asleep', tt - t_sleep)
+        if sleepy and tt >= t_sleep + sleep_len:
+            if pet.has_clip('sleep_loop'):
+                return ('clip', 'sleep_loop', (tt - t_sleep - sleep_len) % pet.clip_len('sleep_loop'))
+            return ('still', 'sleep', 0)
+        return ('gaze', None, 0)
 
     def pet_layer(t, cx, cy):
-        """the pet at time t (with crossfades at every cut, like the engine)"""
-        def state(tt):
-            if trick and t_trick <= tt < t_trick + trick_len:
-                return ('clip', trick, tt - t_trick)
-            if sleepy and t_sleep <= tt < t_sleep + sleep_len:
-                return ('clip', 'fall_asleep', tt - t_sleep)
-            if sleepy and tt >= t_sleep + sleep_len:
-                if pet.has_clip('sleep_loop'):
-                    frames, fps = pet.clip('sleep_loop')
-                    return ('clip', 'sleep_loop', (tt - t_sleep - sleep_len) % (len(frames) / fps))
-                return ('still', 'sleep', 0)
-            return ('gaze', None, 0)
         s = state(t)
         if s[0] == 'gaze':
-            centre = T_FOLLOW <= t < t_trick or (t_rest <= t < t_sleep)
-            im = gaze_frame(t, cx, cy, centre)
+            im = gaze_frame(cx, cy, t_click <= t < t_trick or t_rest <= t)
         elif s[0] == 'clip':
             im = clip_frame(s[1], s[2])
         else:
             im = pet.stills.get('sleep') or pet.stills['sit']
-        # crossfade into each new state from the previous one (FADE seconds)
         for cut in (t_trick, t_trick + trick_len, t_sleep, t_sleep + sleep_len):
-            if cut <= t < cut + FADE and state(cut - 1e-3)[0:2] != s[0:2]:
+            if cut <= t < cut + FADE:
                 p = state(cut - 1e-3)
+                if p[:2] == s[:2]:
+                    continue
                 prev = (clip_frame(p[1], p[2]) if p[0] == 'clip' else
-                        pet.look_frame(int(lr if lr is not None else 2), int(lc if lc is not None else 16)) if p[0] == 'gaze' else pet.stills['sit'])
+                        pet.look_frame(int(st['lr'] if st['lr'] is not None else 2),
+                                       int(st['lc'] if st['lc'] is not None else 16)) if p[0] == 'gaze'
+                        else pet.stills['sit'])
                 im = Image.blend(prev, im, ease((t - cut) / FADE))
         return im
 
+    # camera: a slow drift in, a push towards the pet for the trick, settle for the nap
+    pcx, pcy = PX + P * 0.5, PY + P * 0.62
+
+    def camera(t):
+        z = 1.0 + 0.035 * ease(t / max(1, t_click))
+        z += 0.07 * ease((t - t_click) / 0.8) - 0.07 * ease((t - (t_trick + trick_len - 0.4)) / 1.0)
+        z += 0.03 * ease((t - t_sleep) / max(1, sleep_len))
+        focus = 0.25 + 0.45 * ease((t - t_click) / 0.8)
+        return z, W / 2 + (pcx - W / 2) * focus, H / 2 + (pcy - H / 2) * focus
+
+    def apply_camera(frame, t):
+        z, fx, fy = camera(t)
+        if z <= 1.0005:
+            return frame
+        cw, ch = W / z, H / z
+        x0 = min(W - cw, max(0, fx - cw / 2))
+        y0 = min(H - ch, max(0, fy - ch / 2))
+        return frame.transform((W, H), Image.EXTENT, (x0, y0, x0 + cw, y0 + ch), Image.BICUBIC)
+
+    # end card pieces
+    logo = Image.open(os.path.join(HERE, '..', 'site', 'apple-touch-icon.png')).convert('RGBA') \
+        if os.path.exists(os.path.join(HERE, '..', 'site', 'apple-touch-icon.png')) else None
+
+    memo = {}
+
+    def end_card(base, a):
+        if 'card' not in memo:
+            card = base.filter(ImageFilter.GaussianBlur(26))
+            memo['card'] = Image.alpha_composite(card, Image.new('RGBA', (W, H), (16, 14, 30, 150)))
+        card = memo['card']
+        layer = Image.new('RGBA', (W, H))
+        d = ImageDraw.Draw(layer)
+        y = 560
+        if logo:
+            lg = logo.resize((190, 190), Image.LANCZOS)
+            m = Image.new('L', (190, 190))
+            ImageDraw.Draw(m).rounded_rectangle((0, 0, 189, 189), 44, fill=255)
+            layer.paste(lg, ((W - 190) // 2, y), m)
+            y += 240
+        for txt, f, col, gap in [('Desktop Sidekicks', font('InterDisplay-Bold.otf', 92), (255, 255, 255, 255), 120),
+                                 ('Your pet, living on your desktop.', font('Inter-Medium.otf', 44), (230, 228, 240, 255), 110)]:
+            tw = d.textlength(txt, font=f)
+            d.text(((W - tw) / 2, y), txt, font=f, fill=col)
+            y += gap
+        f = font('InterDisplay-Bold.otf', 52)
+        tw = d.textlength(SITE, font=f)
+        d.rounded_rectangle(((W - tw) / 2 - 46, y + 10, (W + tw) / 2 + 46, y + 110), 50, fill=(255, 210, 94, 255))
+        d.text(((W - tw) / 2, y + 30), SITE, font=f, fill=(43, 34, 8, 255))
+        y += 170
+        f = font('Inter-SemiBold.otf', 36)
+        sub = 'Made from 4 photos  ·  Mac & Windows'
+        tw = d.textlength(sub, font=f)
+        d.text(((W - tw) / 2, y), sub, font=f, fill=(220, 218, 232, 255))
+        rise = (1 - ease_out(a)) * 40
+        layer = layer.transform((W, H), Image.AFFINE, (1, 0, 0, 0, 1, -rise))
+        layer.putalpha(layer.getchannel('A').point(lambda v: int(v * ease(a))))
+        out_ = Image.blend(base, card, ease(a))
+        out_.alpha_composite(layer)
+        return out_
+
+    # ---- video
+    tmpd = tempfile.mkdtemp(prefix='promo_out_')
+    vid = os.path.join(tmpd, 'v.mp4')
     proc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}',
-                             '-r', str(FPS), '-i', '-', '-c:v', 'libx264', '-preset', 'medium', '-crf', '19',
-                             '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], stdin=subprocess.PIPE)
-    hook = hook or f'POV: {name} lives on\nmy desktop now'
+                             '-r', str(FPS), '-i', '-', '-c:v', 'libx264', '-preset', 'slow', '-crf', '18',
+                             '-pix_fmt', 'yuv420p', vid], stdin=subprocess.PIPE)
     n = int(total * FPS)
+    end_base = None
     for i in range(n):
         t = i / FPS
-        cx, cy = path_point(keys, t)
-        frame = bg.copy()
-        frame.alpha_composite(sh, (PX, PY))
-        frame.alpha_composite(pet_layer(t, cx, cy), (PX, PY))
-        # cursor (hidden once he's asleep: the mouse is resting) + click ripple
-        if t < t_end - 0.3:
-            for c in clicks:
-                if c <= t < c + 0.45:
-                    a = (t - c) / 0.45
-                    r = 20 + 50 * a
+        if t >= t_end and end_base is not None:
+            frame = end_card(end_base, (t - t_end) / 0.6)
+        else:
+            cx, cy = catmull(keys, t)
+            frame = bg.copy()
+            frame.alpha_composite(sh, (PX, PY))
+            frame.alpha_composite(pet_layer(t, cx, cy), (PX, PY))
+            pressed = t_click <= t < t_click + 0.18
+            if t < t_rest + 1.2:                     # the cursor rests, then it's hidden (asleep)
+                if t_click <= t < t_click + 0.5:
+                    a = (t - t_click) / 0.5
+                    r = 18 + 60 * ease_out(a)
                     rip = Image.new('RGBA', (W, H))
-                    ImageDraw.Draw(rip).ellipse((cx - r, cy - r, cx + r, cy + r), outline=(255, 255, 255, int(230 * (1 - a))), width=6)
+                    ImageDraw.Draw(rip).ellipse((cx - r, cy - r, cx + r, cy + r), outline=(255, 255, 255, int(220 * (1 - a))), width=5)
                     frame.alpha_composite(rip)
-            frame.alpha_composite(cur, (int(cx) - 4, int(cy) - 4))
-        # captions
-        fade = lambda a, b: min(1, (t - a) / 0.25, (b - t) / 0.25)
-        if t < 3.2:
-            caption(frame, hook, 230, fade(-1, 3.2), 66)
-        elif t < T_FOLLOW + 0.4:
-            caption(frame, f'{name} follows my mouse', 230, fade(3.2, T_FOLLOW + 0.4))
-        elif trick and t < t_trick + trick_len:
-            caption(frame, f'Click for tricks: {trick_label.lower()}', 230, fade(T_FOLLOW + 0.4, t_trick + trick_len))
-        elif sleepy and t_rest <= t < t_end:
-            caption(frame, 'Takes a nap when I take a break', 230, fade(t_rest, t_end))
-        if t >= t_end:                             # end card
-            a = ease((t - t_end) / 0.5)
-            veil = Image.new('RGBA', (W, H), (18, 18, 30, int(175 * a)))
-            frame.alpha_composite(veil)
-            caption(frame, 'Turn your pet into a\ndesktop buddy', 640, a, 70)
-            caption(frame, 'Made from 4 photos  ·  Mac & Windows', 900, a, 42)
-            caption(frame, SITE, 1040, a, 56)
+                frame.alpha_composite(cur_press if pressed else cur, (int(cx) - 6, int(cy) - 6))
+            frame = apply_camera(frame, t)
+            if t + 1 / FPS >= t_end:
+                end_base = frame.copy()
+            for k in ('hook', 'follow', 'trick', 'nap'):
+                if k in L:
+                    word_caption(frame, L[k], t, 215, 82 if k == 'hook' else 74)
+        if t >= t_end:
+            pass
         proc.stdin.write(frame.convert('RGB').tobytes())
     proc.stdin.close()
     if proc.wait():
-        raise RuntimeError('ffmpeg failed')
+        raise RuntimeError('ffmpeg (video) failed')
+
+    # ---- audio: voice, music ducked under it, clicks
+    ns = int(total * SR) + SR
+    voice = np.zeros(ns, np.float32)
+    for ln in L.values():
+        if ln.audio is not None:
+            s0 = int(ln.t * SR)
+            voice[s0:s0 + len(ln.audio)] += ln.audio[:max(0, ns - s0)]
+    mix = voice * 1.0
+    if music:
+        bed = music_bed(total + 1)[:ns]
+        env = np.abs(voice)
+        k = int(0.25 * SR)
+        env = np.convolve(env, np.ones(k) / k, mode='same')
+        duck = 1 - 0.55 * np.clip(env / 0.05, 0, 1)
+        mix[:len(bed)] += bed * (duck[:len(bed)] if narrated else 1.6)
+    c = click_sound()
+    s0 = int(t_click * SR)
+    mix[s0:s0 + len(c)] += c
+    peak = np.max(np.abs(mix)) or 1
+    mix = (mix / peak * 0.89).astype(np.float32)
+    wav = os.path.join(tmpd, 'a.f32')
+    mix[:int(total * SR)].tofile(wav)
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', vid, '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', wav,
+                    '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-shortest', '-movflags', '+faststart', out],
+                   check=True)
+    shutil.rmtree(tmpd, ignore_errors=True)
     pet.close()
-    return {'seconds': round(total, 1), 'trick': trick}
+    return {'seconds': round(total, 1), 'trick': trick, 'narrated': narrated}
 
 
 if __name__ == '__main__':
@@ -372,5 +724,8 @@ if __name__ == '__main__':
     ap.add_argument('out')
     ap.add_argument('--trick', default='stand')
     ap.add_argument('--name')
+    ap.add_argument('--sex', choices=['male', 'female'])
+    ap.add_argument('--no-voice', action='store_true')
+    ap.add_argument('--no-music', action='store_true')
     a = ap.parse_args()
-    print(render(a.pet, a.out, a.trick, a.name))
+    print(render(a.pet, a.out, a.trick, a.name, a.sex, narrate=not a.no_voice, music=not a.no_music))
