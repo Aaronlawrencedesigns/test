@@ -498,8 +498,9 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
         'follow': (f'{pr["He"]} follows my mouse, everywhere.', None),
         'trick': (f'Give {pr["him"]} a click, and {pr["he"]} does tricks.', None),
         'nap': (f'And when I take a break, so does {pr["he"]}.', None),
-        'end': ('Turn your pet into a desktop buddy, from just four photos. At desktop sidekicks dot com.',
-                'Turn your pet into a desktop buddy, from just 4 photos.'),
+        'yours': ('This can be your pet.', None),
+        'work': ('Bring your pet to work, every day.', None),
+        'end': ('Create your pet today, at desktop sidekicks dot com.', 'Create your pet today.'),
     }
     if not trick:
         beats.pop('trick')
@@ -532,7 +533,11 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
     sleep_len = pet.clip_len('fall_asleep') if sleepy else 0
     if 'nap' in L:
         L['nap'].t = t_rest + 0.15
-    t_end = max(t_sleep + sleep_len + 0.5, (L['nap'].t + L['nap'].dur + 0.4) if 'nap' in L else 0, t_rest + 1)
+    t_pitch = max(t_sleep + sleep_len + 0.3, (L['nap'].t + L['nap'].dur + 0.4) if 'nap' in L else 0, t_rest + 1)
+    # the pitch, over the sleeping pet: "this can be your pet", "bring your pet to work, every day"
+    L['yours'].t = t_pitch
+    L['work'].t = L['yours'].t + L['yours'].dur + 0.35
+    t_end = L['work'].t + L['work'].dur + 0.45
     L['end'].t = t_end + 0.45
     total = L['end'].t + L['end'].dur + 1.4
 
@@ -655,7 +660,7 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
             layer.paste(lg, ((W - 190) // 2, y), m)
             y += 240
         for txt, f, col, gap in [('Desktop Sidekicks', font('InterDisplay-Bold.otf', 92), (255, 255, 255, 255), 120),
-                                 ('Your pet, living on your desktop.', font('Inter-Medium.otf', 44), (230, 228, 240, 255), 110)]:
+                                 ('Create your pet today.', font('InterDisplay-Bold.otf', 58), (255, 210, 94, 255), 110)]:
             tw = d.textlength(txt, font=f)
             d.text(((W - tw) / 2, y), txt, font=f, fill=col)
             y += gap
@@ -705,7 +710,7 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
             frame.paste(bar, (0, 0))
             if t + 1 / FPS >= t_end:
                 end_base = frame.copy()
-            for k in ('hook', 'follow', 'trick', 'nap'):
+            for k in ('hook', 'follow', 'trick', 'nap', 'yours', 'work'):
                 if k in L:
                     word_caption(frame, L[k], t, 140, 82 if k == 'hook' else 74)
         if t >= t_end:
