@@ -613,7 +613,7 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
         'nap': (f'And when I take a break, so does {pr["he"]}.', None),
         'yours': ('This can be your pet.', None),
         'work': ('Bring your pet to work, every day.', None),
-        'end': ('Create your pet today, at desktop sidekicks dot com.', 'Create your pet today.'),
+        'end': ('Get your pet on your screen today, at desktop sidekicks dot com.', 'Get your pet on your screen today.'),
     }
     if not trick:
         beats.pop('trick')
@@ -873,7 +873,7 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
             layer.paste(lg, ((W - 190) // 2, y), m)
             y += 240
         for txt, f, col, gap in [('Desktop Sidekicks', font('InterDisplay-Bold.otf', 92), (255, 255, 255, 255), 120),
-                                 ('Create your pet today.', font('InterDisplay-Bold.otf', 58), (255, 210, 94, 255), 110)]:
+                                 ('Get your pet on your screen today.', font('InterDisplay-Bold.otf', 54), (255, 210, 94, 255), 110)]:
             tw = d.textlength(txt, font=f)
             d.text(((W - tw) / 2, y), txt, font=f, fill=col)
             y += gap
