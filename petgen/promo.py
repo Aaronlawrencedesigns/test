@@ -581,7 +581,7 @@ def catmull(keys, t):
     return keys[-1][1:]
 
 
-def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music=True, log=print, short=False, hue=0, work=False):
+def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music=True, log=print, short=False, hue=0, work=False, trick_line=None):
     """short: intro, mouse tracking, the trick, "This can be your pet", call to action (no nap, ~15 s)"""
     pet = Pet(pet_src)
     name = name or pet.m.get('name') or 'My pet'
@@ -622,6 +622,8 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
         if not work:
             beats.pop('work')
         sleepy = False
+    if trick_line:                         # own wording for the trick line, e.g. "Click on Chewie and she does happy wiggles."
+        beats['trick'] = (trick_line, None)
     if len(tricks) > 1 and tricks[1] in TRICK_SAY:
         beats['trick2'] = (f'And {pr["he"]} {TRICK_SAY[tricks[1]]}!', None)
     if not sleepy:
@@ -973,8 +975,9 @@ if __name__ == '__main__':
     ap.add_argument('--no-voice', action='store_true')
     ap.add_argument('--short', action='store_true', help='intro, tracking, trick, pitch, call to action (no nap)')
     ap.add_argument('--work', action='store_true', help='with --short: keep "Bring your pet to work, every day"')
+    ap.add_argument('--trick-line', help='own words for the trick line')
     ap.add_argument('--hue', type=int, default=0, help='turn the wallpaper colour by this many degrees')
     ap.add_argument('--no-music', action='store_true')
     a = ap.parse_args()
     print(render(a.pet, a.out, a.trick, a.name, a.sex, narrate=not a.no_voice, music=not a.no_music,
-                 short=a.short, hue=a.hue, work=a.work))
+                 short=a.short, hue=a.hue, work=a.work, trick_line=a.trick_line))
