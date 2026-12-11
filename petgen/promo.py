@@ -446,7 +446,18 @@ def audio_of(path):
     loud = np.flatnonzero(np.convolve(np.abs(a), np.ones(win) / win, mode='same') > 0.01)
     if len(loud):
         a = a[max(0, loud[0] - int(0.04 * SR)):loud[-1] + int(0.08 * SR)]
-    return a
+    # shorten long pauses inside a line (v3 likes dramatic ones) to keep the narration flowing
+    env = np.convolve(np.abs(a), np.ones(win) / win, mode='same') > 0.01
+    cap, h = int(0.2 * SR), int(0.1 * SR)
+    edges = np.flatnonzero(np.diff(env.astype(np.int8))) + 1
+    bounds = np.concatenate([[0], edges, [len(a)]])
+    keep = []
+    for s0, s1 in zip(bounds[:-1], bounds[1:]):
+        seg = a[s0:s1]
+        if not env[s0] and len(seg) > cap:    # a long pause: keep its edges (faded), drop the middle
+            seg = np.concatenate([seg[:h] * np.linspace(1, 0, h), seg[-h:] * np.linspace(0, 1, h)])
+        keep.append(seg)
+    return np.concatenate(keep).astype(np.float32)
 
 
 class Line:
@@ -621,6 +632,7 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
         beats.pop('nap', None)
         if not work:
             beats.pop('work')
+        beats.pop('yours')                  # owner, Dec 11: no "This can be your pet" in the short cut
         sleepy = False
     if work_line and 'work' in beats:       # own wording for the work line
         beats['work'] = (work_line, None)
@@ -646,8 +658,9 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
     # timeline (s)
     L = lines
     L['hook'].t = 0.35
-    L['follow'].t = L['hook'].t + L['hook'].dur + 0.2
-    t_click = max(5.2, L['follow'].t + L['follow'].dur + 0.25)
+    GAP = 0.12 if short else 0.2            # short cut: one line flows into the next
+    L['follow'].t = L['hook'].t + L['hook'].dur + GAP
+    t_click = (L['follow'].t + L['follow'].dur + 0.02) if short else max(5.2, L['follow'].t + L['follow'].dur + 0.25)
     t_trick = t_click + 0.45
     segs, clicks, tc = [], [], t_click     # (clip, start, length) per trick; the clicks that start them
     t_tray = t_pick = t_drop = None
@@ -676,17 +689,20 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
         L['nap'].t = max(t_rest - 1.3, (L['trick'].t + L['trick'].dur + 0.4) if 'trick' in L else 0)
     # no waiting for the nap clip to end: the pitch starts while he settles down
     t_pitch = max(t_sleep + 1.2, (L['nap'].t + L['nap'].dur + 0.3) if 'nap' in L else 0, t_rest + 1)
-    if short:                                   # straight from the trick to the pitch
-        t_pitch = max(t_rest - 0.3, max((L[k].t + L[k].dur + 0.3) for k in ('trick', 'trick2') if k in L)
-                      if 'trick' in L else 0)
-    # the pitch, over the sleeping pet: "this can be your pet", "bring your pet to work, every day"
-    L['yours'].t = t_pitch
-    last = L['yours']
-    if 'work' in L:
-        L['work'].t = L['yours'].t + L['yours'].dur + 0.2
-        last = L['work']
-    t_end = last.t + last.dur + 0.25
-    L['end'].t = t_end + 0.3
+    if short:                               # the next line follows the trick line; the trick plays on under it
+        t_pitch = max((L[k].t + L[k].dur + GAP) for k in ('trick', 'trick2', 'follow') if k in L)
+    # the pitch: "this can be your pet", "bring your pet to work, every day"
+    t = t_pitch
+    for k in ('yours', 'work'):
+        if k in L:
+            L[k].t = t
+            t = L[k].t + L[k].dur + GAP
+    if short:                               # the card comes in with the call to action
+        L['end'].t = t
+        t_end = t - 0.25
+    else:
+        t_end = t - GAP + 0.25
+        L['end'].t = t_end + 0.3
     total = L['end'].t + L['end'].dur + 1.4
     log('  timeline: ' + ', '.join(f'{k} {v.t:.2f}-{v.t + v.dur:.2f}' for k, v in L.items())
         + f'; click {t_click:.2f}, trick {t_trick:.2f}-{t_trick + trick_len:.2f}, sleep {t_sleep:.2f}, card {t_end:.2f}, end {total:.2f}')
@@ -926,7 +942,8 @@ def render(pet_src, out, trick='stand', name=None, sex=None, narrate=True, music
             if t + 1 / FPS >= t_end:
                 end_base = frame.copy()
             # only the latest line that has started: with short gaps the last one would still be fading out
-            live = [k for k in ('hook', 'follow', 'trick', 'trick2', 'nap', 'yours', 'work') if k in L and L[k].t <= t]
+            live = [k for k in ('hook', 'follow', 'trick', 'trick2', 'nap', 'yours', 'work') if k in L and L[k].t <= t
+                    and t < t_end]
             if live:
                 word_caption(frame, L[live[-1]], t, 140, 82 if live[-1] == 'hook' else 74)
         if t >= t_end:
