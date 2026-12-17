@@ -29,7 +29,7 @@ APP_W = 400                     # the app's pet window at Normal size: the engin
 FADE = 0.28                     # crossfade between clips (the engine's FADE_MS)
 TTS_CACHE = os.environ.get('PROMO_TTS_CACHE', os.path.expanduser('~/.cache/petgen/tts'))
 VOICE = os.environ.get('PROMO_VOICE', 'coral')
-ELEVEN_VOICE = os.environ.get('PROMO_ELEVEN_VOICE', '21m00Tcm4TlvDq8ikWAM')   # a stock ElevenLabs voice; set your own id
+ELEVEN_VOICE = os.environ.get('PROMO_ELEVEN_VOICE', 'cgSgspJ2msm6clMCkdW9')   # Jessica (playful, bright, warm); any voice id from the account
 ELEVEN_MODEL = os.environ.get('PROMO_ELEVEN_MODEL', 'eleven_multilingual_v2')
 
 
@@ -749,7 +749,7 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('pet')
     ap.add_argument('out')
-    ap.add_argument('--trick', default='stand')
+    ap.add_argument('--trick', default='puppy')   # stand shows male anatomy front-on; puppy eyes reads best
     ap.add_argument('--name')
     ap.add_argument('--sex', choices=['male', 'female'])
     ap.add_argument('--no-voice', action='store_true')

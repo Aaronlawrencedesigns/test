@@ -100,7 +100,7 @@ export function confirmationEmail(order) {
 
 We've got your photos of ${pet} and payment of $${(order.amount_total / 100).toFixed(2)}.
 
-What happens next: we make ${pet}'s portrait, poses, head-turn footage and every trick, then check each one for size, colour and framing. When ${pet} passes, we email you a download link for your Desktop Sidekick (a Mac app). That's usually within a day.
+What happens next: we make ${pet}'s portrait, poses, head-turn footage and every trick, then check each one for size, colour and framing. When ${pet} passes, we email you a download link for your Desktop Sidekick (an app for your Mac or Windows PC). That's usually within a day.
 
 Order: ${order.id}
 
@@ -109,7 +109,7 @@ https://desktopsidekicks.com`;
   const html = `<div style="font:16px/1.55 -apple-system,system-ui,sans-serif;color:#221d27;max-width:520px">
 <h1 style="font-size:24px;margin:0 0 12px">We're making ${esc(pet)}</h1>
 <p>Thanks for your order! We've got your photos of ${esc(pet)} and your payment of $${(order.amount_total / 100).toFixed(2)}.</p>
-<p>Next, we make ${esc(pet)}'s portrait, poses, head-turn footage and every trick, then check each one for size, colour and framing. When ${esc(pet)} passes, we'll email you a download link for your Desktop Sidekick (a Mac app). That's usually within a day.</p>
+<p>Next, we make ${esc(pet)}'s portrait, poses, head-turn footage and every trick, then check each one for size, colour and framing. When ${esc(pet)} passes, we'll email you a download link for your Desktop Sidekick (an app for your Mac or Windows PC). That's usually within a day.</p>
 <p style="color:#6a6170;font-size:13px">Order ${esc(order.id)}<br>Desktop Sidekicks &middot; <a href="https://desktopsidekicks.com" style="color:#2f45c4">desktopsidekicks.com</a></p>
 </div>`;
   return { subject: `We're making ${pet}`, text, html, tag: 'order-confirmation' };
