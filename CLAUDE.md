@@ -342,3 +342,8 @@ the droplet's /etc/sidekicks.env, and this cloud environment's network secrets. 
   the camera, belly hidden; ~$0.56/try vs $1.40). Bows made with 2.5 before are kept (`plan.HQ_BEFORE`). Put 'stand' back in
   `HQ_CLIPS_FEMALE` if bows show male anatomy. Test runs: order.json `experiment` = {sit, actions: [] for
   head tracking only, sit_image: R2 key of a picked sitting image}. Baja's full angled test: tricks $11.84 + head $8.01.
+- Sleep clips are pinned to the sleeping still (owner, Dec 18, Tucker: the loop jumped, its ends overlapped only 92%):
+  `media.pin_ends` crossfades sleep_loop into the still over its first 0.5 s and back over its last 1 s (first frame ==
+  last frame, exactly), fall_asleep's last 0.5 s and wake_up's first 0.5 s too (`plan.PIN_TO_STILL`). Free (no new
+  video). Every pet's wake_up asks for a small stretch with the camera further back (`plan.WAKE_STRETCH`; Tucker's paw
+  left the frame in 35% of frames).
