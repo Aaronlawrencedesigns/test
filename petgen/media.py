@@ -753,6 +753,33 @@ def blend_clip_colours(frames, start_ref=None, end_ref=None, seconds=1.0, fps=24
     return out
 
 
+def pin_ends(frames, start_ref=None, end_ref=None, start_s=0.0, end_s=0.0, fps=24):
+    """Make a clip start / end on EXACTLY the given still (same spot, same pixels), crossfading into it over
+    start_s / end_s seconds (premultiplied, so soft fur edges don't get a halo). Used on the sleep clips (owner,
+    Dec 18, Tucker): sleep_loop starts AND ends on the sleeping still, so the loop has no jump (its two ends had
+    only 92% overlap: the video model's first frame isn't its key frame), and falling asleep / waking up meet
+    the loop on that same still."""
+    n = len(frames)
+    sm = lambda x: x * x * (3 - 2 * x)
+    out = list(frames)
+
+    def mix(f, ref, w):
+        a, b = f.astype(np.float32), ref.astype(np.float32)
+        aa, ba = a[..., 3:] / 255, b[..., 3:] / 255
+        al = aa * (1 - w) + ba * w
+        rgb = (a[..., :3] * aa * (1 - w) + b[..., :3] * ba * w) / np.maximum(al, 1e-4)
+        return np.clip(np.concatenate([rgb, al * 255], -1) + 0.5, 0, 255).astype(np.uint8)
+
+    k0 = min(int(start_s * fps), n // 3) if start_ref is not None else 0
+    k1 = min(int(end_s * fps), n // 3) if end_ref is not None else 0
+    for i in range(k0):                         # frame 0 = the still exactly, fading into the video
+        out[i] = start_ref.copy() if i == 0 else mix(out[i], start_ref, sm(1 - i / k0))
+    for j in range(k1):                         # last frame = the still exactly
+        i = n - k1 + j
+        out[i] = end_ref.copy() if j == k1 - 1 else mix(out[i], end_ref, sm((j + 1) / k1))
+    return out
+
+
 def colour_match(f, ref):
     f = f.astype(np.float32)
     mf, mr = f[..., 3] > 200, ref[..., 3] > 200

@@ -590,6 +590,8 @@ class Job:
             prompt = plan.FEMALE_ACTIONS[key]
         if self.sit_style == 'angled' and key in plan.ANGLED_ENDS:   # end in the angled sit, not front-on
             prompt = prompt + plan.ANGLED_ENDS[key]
+        elif key == 'wake_up':        # a small stretch, camera further back: the paws stay in the frame
+            prompt = prompt + plan.WAKE_STRETCH
         end_name = plan.ACTION_END_STILL.get(key, 'sit')
         derive = opts.get('derive')
         if opts.get('sleep_edit'):
@@ -672,6 +674,11 @@ class Job:
         start_ref = self.still_for(first)
         end_ref = self.still.get(derive) if derive else (self.still.get(end_name) if end_name else None)
         fixed = media.blend_clip_colours(fixed, start_ref, end_ref)
+        if key in plan.PIN_TO_STILL and 'sleep' in self.still:
+            s0, s1 = plan.PIN_TO_STILL[key]
+            sleep = self.still['sleep']
+            fixed = media.pin_ends(fixed, sleep if first == 'kf_sleep_end' else None,
+                                   sleep if plan.ACTION_END_STILL.get(key) == 'sleep' else None, s0, s1)
         media.encode_webm(fixed, f'{self.pet}/clips/{key}.webm')
         media.sheet(fixed, f'{self.work}/sheets/{key}.jpg')
         return src

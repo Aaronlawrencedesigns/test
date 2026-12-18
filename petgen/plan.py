@@ -186,6 +186,12 @@ ANGLED_WAKE_STRETCH = (" Its stretch is small and compact: it pushes its front p
                        "tucked under its body. The camera is further back and stays still, so the whole {species}, from its "
                        "ears to the tips of its paws, stays well inside the frame with empty space on every side the whole time.")
 ANGLED_ENDS = {'wake_up': ANGLED_WAKE_STRETCH + ANGLED_SIT_END, 'get_up': ANGLED_SIT_END}
+# every pet's wake_up gets the small, camera-further-back stretch (Tucker, Dec 18: his front paw left the frame on
+# the left in 35% of frames; until then only angled girls had this wording)
+WAKE_STRETCH = ANGLED_WAKE_STRETCH
+# sleep clips are pinned to the sleeping still (seconds of crossfade at the start, at the end): the loop's first and
+# last frames are exactly the same picture, and falling asleep / waking up meet it there (owner, Dec 18)
+PIN_TO_STILL = {'sleep_loop': (0.5, 1.0), 'fall_asleep': (0.0, 0.5), 'wake_up': (0.5, 0.0)}
 REST_CLIPS = {'lie_down', 'get_up', 'fall_asleep', 'sleep_loop', 'wake_up'}
 FEMALE_EDIT = ("Edit this photo. Keep EVERYTHING identical: the same {species}, same pose, same position, same size "
                "and scale, same lighting, same flat chroma-key green background. Change only one small detail: "
