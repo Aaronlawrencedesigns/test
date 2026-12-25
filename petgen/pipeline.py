@@ -462,7 +462,13 @@ class Job:
             orig = self.to_still(orig_k)
             mask = media.edit_mask(orig, clean)
             problems = [] if mask is not None else ['the edit moved or changed the pet']
-            return (clean, mask), problems, {'changed_px': int((mask > 0.5).sum()) if mask is not None else -1}
+            metrics = {'changed_px': int((mask > 0.5).sum()) if mask is not None else -1}
+            if mask is not None and mask.max() > 0:
+                ok, before, after = media.patch_blends(orig, media.apply_tf(clean, media.tf_to(media.dog_stats(clean), media.dog_stats(orig))), mask)
+                metrics['patch_contrast'] = f'{before} -> {after}'
+                if not ok:
+                    problems.append('the clean-up stands out from the fur around it')
+            return (clean, mask), problems, metrics
         try:
             clean, mask = self.with_retries(f'female {name} pose', attempt_fn)
         except RuntimeError:
@@ -470,6 +476,10 @@ class Job:
         if mask is None or mask.max() <= 0:
             return
         clean = media.apply_tf(clean, media.tf_to(media.dog_stats(clean), media.dog_stats(self.still[name])))
+        ok, before, after = media.patch_blends(self.still[name], clean, mask)
+        if not ok:      # a patch that stands out is worse than none (Peaches: grey ovals on a white dog)
+            self.log(f'       female {name} pose: clean-up not used, it stands out from the fur ({before} -> {after})')
+            return
         self.rest_fix[name] = (clean, mask)
         (self.still[name],), _ = media.patch_from([self.still[name]], clean, mask, min_iou=0)
         Image.fromarray(self.still[name]).save(f'{self.pet}/stills/{name}.webp', quality=90, method=6)
@@ -503,6 +513,9 @@ class Job:
             if mask is None or mask.max() <= 0:
                 continue
             clean = media.apply_tf(clean, media.tf_to(media.dog_stats(clean), media.dog_stats(frames[i])))
+            if not media.patch_blends(frames[i], clean, mask)[0]:
+                self.log(f'       {key}: frame {i} clean-up stands out from the fur, not used')
+                continue
             fixes.append((int(i), clean, mask))
         if not fixes:
             return frames, 0

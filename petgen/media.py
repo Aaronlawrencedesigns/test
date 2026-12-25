@@ -630,6 +630,28 @@ def edit_mask(orig, clean, max_share=0.08):
     return np.clip(ndimage.gaussian_filter(keep.astype(np.float32), 3) * 1.5, 0, 1)
 
 
+def patch_blends(orig, clean, mask, ring=10, slack=12, flat=15):
+    """Does a belly clean-up blend into the fur around it? The patch exists to make the belly look like the
+    surrounding fur, so after patching, the patched area must differ from the fur ring around it by no more than
+    it did before (+ slack), or by no more than `flat` brightness levels at all. Peaches (a white Bichon, Dec 25):
+    the image edit came out grey, and the patch pasted a grey oval onto her chest, under her chin and, when she lay
+    front-on (where the 'lower body' is her face), onto her head. Returns (ok, before, after)."""
+    from scipy import ndimage
+    m = mask > 0.5
+    body = (orig[..., 3] > 200) & (clean[..., 3] > 200)
+    m &= body
+    if m.sum() < 20:
+        return True, 0.0, 0.0
+    rg = ndimage.binary_dilation(m, iterations=ring) & ~ndimage.binary_dilation(m, iterations=2) & body
+    if rg.sum() < 20:
+        return True, 0.0, 0.0
+    lum = lambda im: im[..., :3].astype(np.float32).mean(-1)
+    lo, lc = lum(orig), lum(clean)
+    before = abs(float(lo[m].mean()) - float(lo[rg].mean()))
+    after = abs(float(lc[m].mean()) - float(lo[rg].mean()))
+    return (after <= flat or after <= before + slack), round(before, 1), round(after, 1)
+
+
 def _shift(a, dx, dy):
     out = np.zeros_like(a)
     h, w = a.shape[:2]
