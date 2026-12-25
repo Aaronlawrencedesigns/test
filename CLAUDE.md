@@ -350,3 +350,10 @@ the droplet's /etc/sidekicks.env, and this cloud environment's network secrets. 
 - Owner's "New order" email is sent on payment (owner, Dec 25: Coco's waited behind Peaches): the Stripe webhook sends
   `newOrderEmail` (site/lib/orders.js) to the Pages variable `OWNER_EMAIL` and sets `owner_notified_at` before queueing,
   so the worker's `notify_new_order` (kept as the fallback when OWNER_EMAIL isn't set) skips it.
+- Girls' belly patches must blend in (Peaches, a white Bichon, Dec 25: the FEMALE_EDIT image came out grey and the patch
+  pasted grey ovals on her chest, under her chin and, lying front-on where the "lower body" is the face, on her head).
+  `media.patch_blends` compares the patched area with the fur ring around it: it may not stand out more than before
+  (+12 brightness) unless it's within 15 levels anyway. Failing edits retry (~$0.08); a rest pose / moving-trick patch
+  that still fails is not used (no patch is better than a grey blob). To undo a send-back round without paying
+  again, set that round's `items` to [] in order.json `remake_history` and requeue: parts go back to their earlier
+  cache keys and picks.
