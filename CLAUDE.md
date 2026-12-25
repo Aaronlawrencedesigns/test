@@ -347,3 +347,6 @@ the droplet's /etc/sidekicks.env, and this cloud environment's network secrets. 
   last frame, exactly), fall_asleep's last 0.5 s and wake_up's first 0.5 s too (`plan.PIN_TO_STILL`). Free (no new
   video). Every pet's wake_up asks for a small stretch with the camera further back (`plan.WAKE_STRETCH`; Tucker's paw
   left the frame in 35% of frames).
+- Owner's "New order" email is sent on payment (owner, Dec 25: Coco's waited behind Peaches): the Stripe webhook sends
+  `newOrderEmail` (site/lib/orders.js) to the Pages variable `OWNER_EMAIL` and sets `owner_notified_at` before queueing,
+  so the worker's `notify_new_order` (kept as the fallback when OWNER_EMAIL isn't set) skips it.

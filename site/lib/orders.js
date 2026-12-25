@@ -119,6 +119,25 @@ https://desktopsidekicks.com`;
 // Each made pet gets a short code (e.g. K7QM-4XTP-9HRC) the Desktop Sidekicks app uses to
 // download it: codes/<CODE> -> order id. Codes only work once the owner has approved the pet.
 export const SITE = 'https://desktopsidekicks.com';
+// The owner's "New order" email, sent the moment Stripe confirms payment (owner, Dec 25: Coco's only came when the
+// worker got to her, behind Peaches). Same wording as petgen/worker.py notify_new_order, which stays as the fallback
+// for orders whose payment step couldn't send it (no OWNER_EMAIL on Pages).
+export function newOrderEmail(order) {
+  const paid = ((order.amount_total || 0) / 100).toFixed(2);
+  const mode = order.livemode ? 'live' : 'test';
+  const text = `A new order just came in.
+
+Pet: ${order.pet_name} (${order.species}, ${order.sex || '?'}, tail: ${order.tail || '?'})
+Customer: ${order.email}
+Paid: $${paid} (${order.livemode ? 'live' : 'test mode'})
+Order: ${order.id}
+
+It's in the queue now and takes about an hour once the worker starts on it. You'll get the review email with the approve link when it's done.
+All orders: ${SITE}/admin/orders
+`;
+  return { subject: `New order: ${order.pet_name || 'a pet'} (${mode}, $${paid})`, text, tag: 'owner-new-order' };
+}
+
 export const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/(.{4})(?=.)/g, '$1-');
 export const validCode = (c) => /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/.test(c);
 
