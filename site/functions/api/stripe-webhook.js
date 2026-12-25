@@ -1,8 +1,9 @@
 // POST /api/stripe-webhook  (Stripe sends checkout.session.completed and charge.refunded here)
-// Marks the order paid, queues it for the pet-making worker and emails a confirmation.
+// Marks the order paid, queues it for the pet-making worker, emails the customer a confirmation and the owner
+// (OWNER_EMAIL, a Pages variable) a "New order" notice.
 // A refund (full or partial) is saved on the order (refunded_cents) for the owner's orders page; the pet code
 // keeps working (owner's call, Nov 21).
-import { json, validId, getOrder, putOrder, verifyStripeSignature, sendEmail, confirmationEmail, stripeFee, stripeGet } from '../../lib/orders.js';
+import { json, validId, getOrder, putOrder, verifyStripeSignature, sendEmail, confirmationEmail, newOrderEmail, stripeFee, stripeGet } from '../../lib/orders.js';
 
 export async function onRequestPost({ request, env, waitUntil }) {
   const raw = await request.text();
@@ -29,8 +30,13 @@ export async function onRequestPost({ request, env, waitUntil }) {
     payment_intent: s.payment_intent, livemode: event.livemode,
     email: s.customer_details?.email || order.email,
   });
+  // marked before the order is queued, so the worker never sends a second "New order" email
+  if (env.OWNER_EMAIL) order.owner_notified_at = order.paid_at;
   await putOrder(env, order);
   await env.ORDERS.put(`queue/paid/${id}`, order.paid_at);
+  const notice = env.OWNER_EMAIL
+    ? sendEmail(env, { to: env.OWNER_EMAIL, ...newOrderEmail(order) }).catch((e) => console.error('owner email failed', id, e.message))
+    : Promise.resolve();
 
   const send = sendEmail(env, { to: order.email, ...confirmationEmail(order) })
     .then(async (r) => { if (r?.MessageID) { order.confirmation_email = r.MessageID; await putOrder(env, order); } })
@@ -40,7 +46,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
   const fee = send.then(() => (order.payment_intent ? stripeFee(env, order.payment_intent) : (order.amount_total === 0 ? 0 : null)))
     .then(async (f) => { if (f !== null) { const o = (await getOrder(env, id)) || order; o.stripe_fee_cents = f; await putOrder(env, o); } })
     .catch(() => {});
-  waitUntil ? waitUntil(fee) : await fee;
+  const all = Promise.all([notice, fee]);
+  waitUntil ? waitUntil(all) : await all;
   return json({ ok: true });
 }
 
