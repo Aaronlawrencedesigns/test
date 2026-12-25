@@ -357,3 +357,8 @@ the droplet's /etc/sidekicks.env, and this cloud environment's network secrets. 
   that still fails is not used (no patch is better than a grey blob). To undo a send-back round without paying
   again, set that round's `items` to [] in order.json `remake_history` and requeue: parts go back to their earlier
   cache keys and picks.
+- Sleep in one go (owner's trial, Dec 25, Peaches only: order.json `sleep_style` = 'one_go'): ONE 10 s video (`lie_sleep`,
+  `plan.ONE_GO_PROMPT`, kf_sit -> kf_sleep_target = SLEEP_EDIT of the green lying image; Seedance 2.5 for girls) is cut
+  where the pet rests lying (`media.one_go_split`): first part = lie_down, rest = fall_asleep (made once, `_one_try`, no
+  separate video). The player and installed apps are unchanged: they play Lie down -> Fall asleep as one movement. If
+  the owner likes it, make it the default (set it in the worker for all new orders).
