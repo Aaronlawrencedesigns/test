@@ -272,7 +272,9 @@ function petItems(code) {
   return [
     { label: `Feed ${name}`, click: send(code, 'feed') },
     { type: 'separator' },
-    ...ACTIONS.map(([label, a]) => ({ label: (pet?.manifest.labels || {})[a] || label, click: send(code, a) })),
+    // manifest noLie: no separate Lie down (the pet lies down and falls asleep as one movement, from Sleep)
+    ...ACTIONS.filter(([, a]) => !(a === 'lie' && pet?.manifest.noLie))
+      .map(([label, a]) => ({ label: (pet?.manifest.labels || {})[a] || label, click: send(code, a) })),
     { type: 'separator' },
     {
       label: 'Size',

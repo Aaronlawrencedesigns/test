@@ -362,3 +362,6 @@ the droplet's /etc/sidekicks.env, and this cloud environment's network secrets. 
   where the pet rests lying (`media.one_go_split`): first part = lie_down, rest = fall_asleep (made once, `_one_try`, no
   separate video). The player and installed apps are unchanged: they play Lie down -> Fall asleep as one movement. If
   the owner likes it, make it the default (set it in the worker for all new orders).
+- No Lie down (owner, Dec 26, Peaches): manifest `noLie` (order.json `no_lie`) hides Lie down from the app menu and Try-it,
+  the player never lies down on its own (wag instead) and an old 'lie' action means sleep. Sleep still plays
+  lie_down -> fall_asleep, which reads as one movement. Needs an app build (Mac DMG / Windows) to reach installed apps.

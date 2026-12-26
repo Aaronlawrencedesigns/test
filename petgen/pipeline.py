@@ -24,7 +24,7 @@ ROOT = os.path.dirname(HERE)
 class Job:
     def __init__(self, name, photos, out, provider, uploader, species='dog', actions=None, rows=None,
                  max_retries=2, workers=6, log=print, tail='yes', sex='male', redo=None, redo_history=None,
-                 sit_style='front', sit_image=None, sleep_style=None):
+                 sit_style='front', sit_image=None, sleep_style=None, no_lie=False):
         self.name, self.species, self.photos_in = name, species, photos
         self.tail = plan.TAILS.get(tail, plan.TAILS['yes'])
         self.sex = sex if sex in plan.SEX_NOTE else 'male'
@@ -36,6 +36,7 @@ class Job:
         self.sit_image = sit_image   # test runs: the owner's picked sitting image is used as try 1 (no image made)
         # 'one_go': lie down + fall asleep come from ONE video, cut in two (plan.ONE_GO_PROMPT)
         self.one_go = sleep_style == 'one_go'
+        self.no_lie = bool(no_lie)   # owner's choice per pet: no separate Lie down (manifest noLie)
         self._one_go = {}     # lie_sleep video path -> (decoded frames, stats, cut frame)
         self.rows = rows or plan.ROWS
         self.max_retries, self.workers = max_retries, workers
@@ -911,6 +912,8 @@ class Job:
         }
         manifest['features'] = plan.FEATURES
         labels = dict(plan.FEMALE_LABELS) if self.sex == 'female' else {}
+        if self.no_lie:
+            manifest['noLie'] = True
         if self.stand_bow:
             labels['stand'] = 'Play bow'
         if self.species == 'cat':

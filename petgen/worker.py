@@ -249,7 +249,7 @@ def make(oid):
               sit_style=o['sit_style'],
               actions=(o.get('experiment') or {}).get('actions'), sit_image=sit_image,
               # owner's trial of 'sleep in one go' (sit -> lie -> asleep in one video), per order for now
-              sleep_style=o.get('sleep_style'),
+              sleep_style=o.get('sleep_style'), no_lie=bool(o.get('no_lie')),
               # head heights: '4' new pets (13 head-turn videos), '5' pets made before (17), '3' lite test runs (9)
               rows=plan.HEAD_ROWS.get(str(o['head_rows']), plan.ROWS))
     job.run()
