@@ -35,7 +35,10 @@ class Job:
         self.sit_style = 'angled' if sit_style == 'angled' else 'front'
         self.sit_image = sit_image   # test runs: the owner's picked sitting image is used as try 1 (no image made)
         # 'one_go': lie down + fall asleep come from ONE video, cut in two (plan.ONE_GO_PROMPT)
-        self.one_go = sleep_style == 'one_go'
+        # 'one_go_lie': only lie down comes from that video; falling asleep is the usual clip from where it ended to
+        # the head-down sleep edit (Peaches, Dec 26: the one-go video slept with her head up, twice)
+        self.one_go = sleep_style in ('one_go', 'one_go_lie')
+        self.one_go_keys = ('lie_down',) if sleep_style == 'one_go_lie' else ('lie_down', 'fall_asleep')
         self.no_lie = bool(no_lie)   # owner's choice per pet: no separate Lie down (manifest noLie)
         self._one_go = {}     # lie_sleep video path -> (decoded frames, stats, cut frame)
         self.rows = rows or plan.ROWS
@@ -628,7 +631,7 @@ class Job:
 
     def action(self, key):
         first, last, seconds, prompt, opts = plan.ACTIONS[key]
-        if self.one_go and key in ('lie_down', 'fall_asleep'):
+        if self.one_go and key in self.one_go_keys:
             if key == 'lie_down':
                 self.one_go_target()
             opts = {k: v for k, v in opts.items() if k != 'sleep_edit'}   # sleeping = the video's own last frame
@@ -649,7 +652,7 @@ class Job:
 
         def attempt_fn(attempt):
             cut_problem = []
-            if self.one_go and key in ('lie_down', 'fall_asleep'):
+            if self.one_go and key in self.one_go_keys:
                 if key == 'lie_down':
                     src, frames, stats, cut = self.one_go_frames(attempt)
                 else:       # the same video lie_down kept, from the cut on (nothing new is made)
@@ -657,7 +660,7 @@ class Job:
                 if cut is None:
                     cut_problem = ['never lies down before falling asleep']
                     cut = int(0.45 * len(frames))
-                elif key == 'lie_down':      # asleep = head down on the paws: lower than when it first lay down
+                elif key == 'lie_down' and 'fall_asleep' in self.one_go_keys:      # asleep = head down on the paws: lower than when it first lay down
                     h = lambda f: media.bbox(f)[3] - media.bbox(f)[1]
                     if h(frames[-1]) > 0.9 * h(frames[cut]):
                         cut_problem = ['does not put its head down to sleep (head still up at the end)']
@@ -665,6 +668,10 @@ class Job:
             else:
                 src = self.gen_video(key, prompt, first, last, seconds, attempt)
                 frames, stats = media.decode_keyed(src, low=opts.get('low', False), wide=opts.get('wide', False))
+                if self.one_go and key == 'fall_asleep':     # 'one_go_lie': this clip must really put the head down
+                    h = lambda f: media.bbox(f)[3] - media.bbox(f)[1]
+                    if h(frames[-1]) > 0.9 * h(frames[0]):
+                        cut_problem = ['does not put its head down to sleep (head still up at the end)']
             tinted = 0
             if (self.hq(key) or 'hq' in os.path.basename(src).split('@')[-1]) and 'sit' in self.still:
                 # Seedance 2.5's green cast, removed BEFORE a resting pose is taken from the clip (Tess, Nov 20:
@@ -719,7 +726,7 @@ class Job:
             prompt = plan.FEMALE_STAND_FALLBACK
             src, fixed, pose_k = self.with_retries('stand (play bow)', attempt_fn, video=True)
             self.stand_bow = True
-        elif self.one_go and key == 'fall_asleep':     # nothing to retry: it is the rest of lie_down's video
+        elif self.one_go and key == 'fall_asleep' and key in self.one_go_keys:     # nothing to retry: it is the rest of lie_down's video
             src, fixed, pose_k = self._one_try(key, attempt_fn)
         else:
             src, fixed, pose_k = self.with_retries(key, attempt_fn, video=True)
