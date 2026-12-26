@@ -367,7 +367,7 @@ the droplet's /etc/sidekicks.env, and this cloud environment's network secrets. 
   checked: the last frame must be lower than the first), then sleep_loop / wake_up from that pose. Peaches uses it.
 - Lying side (owner, Dec 26, Peaches): order.json `lie_side` = 'right' | 'left' (Job lie_side) adds `plan.LIE_SIDE_*`
   notes to the green lying image, lie_down, fall_asleep and sleep_loop: 'right' = head on the left of the picture, body
-  toward the right, like Chewie. Peaches sits angled with her body toward the right but lay down turning the other way.
+  toward the right, like Chewie. Peaches sits angled with her body toward the right but lay down turning the other way. Default for NEW angled girls (worker sets `lie_side` 'right', owner Dec 26: Peaches's lie down / wake-up came out smoother). Changing a finished pet's lie side widens the lying pose, which shrinks the whole pet (LIE_MAX_W) and remakes EVERY video (Peaches: $14.33), so existing pets only get it on request.
 - No Lie down (owner, Dec 26, Peaches): manifest `noLie` (order.json `no_lie`) hides Lie down from the app menu and Try-it,
   the player never lies down on its own (wag instead) and an old 'lie' action means sleep. Sleep still plays
   lie_down -> fall_asleep, which reads as one movement. Needs an app build (Mac DMG / Windows) to reach installed apps.
