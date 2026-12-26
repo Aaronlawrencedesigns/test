@@ -636,7 +636,9 @@ class Job:
             prompt = plan.CAT_ACTIONS[key]
         elif self.sex == 'female' and key in plan.FEMALE_ACTIONS:
             prompt = plan.FEMALE_ACTIONS[key]
-        if self.sit_style == 'angled' and key in plan.ANGLED_ENDS:   # end in the angled sit, not front-on
+        if self.no_lie and key == 'wake_up':     # no Lie down: wakes straight into a sit, never standing
+            prompt = prompt + plan.NO_STAND_WAKE + (plan.ANGLED_SIT_END if self.sit_style == 'angled' else '')
+        elif self.sit_style == 'angled' and key in plan.ANGLED_ENDS:   # end in the angled sit, not front-on
             prompt = prompt + plan.ANGLED_ENDS[key]
         elif key == 'wake_up':        # a small stretch, camera further back: the paws stay in the frame
             prompt = prompt + plan.WAKE_STRETCH
@@ -655,6 +657,10 @@ class Job:
                 if cut is None:
                     cut_problem = ['never lies down before falling asleep']
                     cut = int(0.45 * len(frames))
+                elif key == 'lie_down':      # asleep = head down on the paws: lower than when it first lay down
+                    h = lambda f: media.bbox(f)[3] - media.bbox(f)[1]
+                    if h(frames[-1]) > 0.9 * h(frames[cut]):
+                        cut_problem = ['does not put its head down to sleep (head still up at the end)']
                 frames, stats = (frames[:cut + 1], stats[:cut + 1]) if key == 'lie_down' else (frames[cut:], stats[cut:])
             else:
                 src = self.gen_video(key, prompt, first, last, seconds, attempt)

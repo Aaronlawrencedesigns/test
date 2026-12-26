@@ -259,6 +259,10 @@ def make(oid):
     s3.upload_file(zip_path, BUCKET, f'orders/{oid}/pet.zip', ExtraArgs={'ContentType': 'application/zip'})
     s3.upload_file(f'{job.out}/report.html', BUCKET, f'orders/{oid}/report.html', ExtraArgs={'ContentType': 'text/html'})
     upload_preview(oid, f'{job.out}/preview')
+    if o.get('debug_raw'):     # owner's debugging: the raw (green screen) sleep / wake videos, to tune the keyer on
+        for f in sorted(os.listdir(job.gen)):
+            if f.endswith('.mp4') and f.split('@')[0] in ('lie_sleep', 'lie_down', 'fall_asleep', 'sleep_loop', 'wake_up', 'get_up'):
+                s3.upload_file(os.path.join(job.gen, f), BUCKET, f'orders/{oid}/raw/{f}', ExtraArgs={'ContentType': 'video/mp4'})
     # every QA result of every try, kept per order so retry rates and costs can be tuned over time
     s3.put_object(Bucket=BUCKET, Key=f'orders/{oid}/qa.json', ContentType='application/json',
                   Body=json.dumps({'made_at': now(), 'species': o.get('species'), 'sex': o.get('sex'), 'cost': job.cost,
