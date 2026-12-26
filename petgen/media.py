@@ -775,6 +775,26 @@ def blend_clip_colours(frames, start_ref=None, end_ref=None, seconds=1.0, fps=24
     return out
 
 
+def one_go_split(frames, min_lie=36, min_sleep=48):
+    """Where to cut a sit -> lie -> sleep clip into lie_down + fall_asleep: the calmest frame once the pet is lying
+    (lower than 0.88x its sitting height, or wider than tall, for the rest of a 0.5 s window), leaving at least
+    min_lie frames before and min_sleep after. Returns the frame index (None if it never lies down)."""
+    n = len(frames)
+    boxes = [bbox(f) if (f[..., 3] > 128).any() else (0, 0, 1, 1) for f in frames]
+    h0 = max(1, boxes[0][3] - boxes[0][1])
+    lying = [(y1 - y0) <= 0.88 * h0 or (x1 - x0) >= 1.05 * (y1 - y0) for x0, y0, x1, y1 in boxes]
+    first = next((i for i in range(min_lie, n - min_sleep) if all(lying[i:i + 12])), None)
+    if first is None:
+        return None
+    alph = [f[..., 3].astype(np.float32) / 255 for f in frames]
+    motion = np.array([0.0] + [float(np.abs(alph[i] - alph[i - 1]).mean()) for i in range(1, n)])
+    motion = np.convolve(motion, np.ones(15) / 15, mode='same')      # wide: the middle of a calm stretch wins
+    mid = first + 0.5 * (min(n - min_sleep, first + int(0.45 * (n - first))) - first)
+    motion = motion + 1e-6 * np.abs(np.arange(n) - mid)              # ties: nearer the middle
+    hi = max(first + 1, min(n - min_sleep, first + int(0.45 * (n - first))))
+    return int(first + np.argmin(motion[first:hi]))
+
+
 def pin_ends(frames, start_ref=None, end_ref=None, start_s=0.0, end_s=0.0, fps=24):
     """Make a clip start / end on EXACTLY the given still (same spot, same pixels), crossfading into it over
     start_s / end_s seconds (premultiplied, so soft fur edges don't get a halo). Used on the sleep clips (owner,

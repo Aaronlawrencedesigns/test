@@ -285,7 +285,7 @@ MAX_GROWTH = {'fall_asleep': 1.08, 'sleep_loop': 1.05, 'puppy': 1.12, 'bark': 1.
 # Approve page "Send back for a re-make": box -> generated items it makes again (prefix match on the item key).
 # The sitting pose is the start of everything, so redoing it remakes the whole pet.
 REDO_PARTS = {
-    'sit': ('green_sit', 'female_sit'), 'head': ('sweep_', 'gaze_'), 'lie': ('green_lie', 'female_lie', 'lie_down'),
+    'sit': ('green_sit', 'female_sit'), 'head': ('sweep_', 'gaze_'), 'lie': ('green_lie', 'female_lie', 'lie_down', 'lie_sleep', 'sleep_target'),
     'sleep': ('fall_asleep', 'sleep_loop', 'female_sleep', 'sleep_edit'), 'wake_up': ('wake_up',), 'get_up': ('get_up',),
     'stand': ('stand',), 'wag': ('wag',), 'puppy': ('puppy',), 'eat': ('eat',), 'bark': ('bark',),
 }
@@ -305,7 +305,7 @@ PRICE_VIDEO_PER_SECOND = 0.08
 # draws male parts whatever the prompt says. About 3-5x the price, so only these clips use it.
 # lie_down + get_up added Nov 19: 2.0 Mini drew male parts on Chewie lying down (her lie pose is lie_down's
 # last frame) and standing side-on while getting up; patches can't follow that much movement (~+$1.25 per girl)
-HQ_CLIPS_FEMALE = {'lie_down', 'get_up'}   # (+ 'poop' while it was made)
+HQ_CLIPS_FEMALE = {'lie_down', 'get_up', 'lie_sleep'}   # (+ 'poop' while it was made)
 # 'stand' left Nov 29 (owner): girl dogs always do the play bow now, which faces the camera with the belly hidden, so
 # it's tried on 2.0 Mini (~$0.56/try vs $1.40). Pets whose bow was already made with 2.5 keep it (HQ_BEFORE).
 HQ_BEFORE = {'stand'}
@@ -318,3 +318,17 @@ PRICE_HQ_VIDEO_PER_SECOND = 0.2    # estimate (720p 1:1; GPTProto lists 480p at 
 def est_cost(cost):
     return (cost['images'] * PRICE_IMAGE + cost['video_seconds'] * PRICE_VIDEO_PER_SECOND
             + cost.get('video_seconds_hq', 0) * PRICE_HQ_VIDEO_PER_SECOND)
+
+# "Sleep in one go" (owner, Dec 25, trying it on Peaches first: order.json sleep_style = 'one_go'). ONE video goes from
+# sitting, through lying down, to asleep, ending on SLEEP_EDIT of the green lying image (kf_sleep_target). It is cut in
+# two where the pet rests lying (media.one_go_split): the first part is lie_down, the rest fall_asleep, so the player
+# (and the customer's installed app, unchanged) plays Lie down -> Fall asleep as one unbroken movement. The lying pose is
+# taken from the cut frame, the sleeping pose from the last frame; get_up / sleep_loop / wake_up start from them.
+ONE_GO_SECONDS = 10
+ONE_GO_PROMPT = ("The {species} lies down and falls asleep in one smooth, continuous movement. From sitting it lowers itself "
+                 "onto its belly, turning its body only partly as it goes down, and settles lying at a three-quarter angle "
+                 "to the camera (chest and face toward the camera, rear further back) with its back legs tucked to one side "
+                 "and its front legs resting on the floor in front of its chest. It rests there calmly for a moment with its "
+                 "head up, looking at the camera. Then it gets sleepy: it yawns, its eyelids get heavy, it lowers its head, "
+                 "rests its chin on its front paws and closes its eyes, falling asleep in the same spot and at the same "
+                 "angle, ending exactly like the final frame. All four paws stay fully inside the frame the whole time.")

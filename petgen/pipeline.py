@@ -24,7 +24,7 @@ ROOT = os.path.dirname(HERE)
 class Job:
     def __init__(self, name, photos, out, provider, uploader, species='dog', actions=None, rows=None,
                  max_retries=2, workers=6, log=print, tail='yes', sex='male', redo=None, redo_history=None,
-                 sit_style='front', sit_image=None):
+                 sit_style='front', sit_image=None, sleep_style=None):
         self.name, self.species, self.photos_in = name, species, photos
         self.tail = plan.TAILS.get(tail, plan.TAILS['yes'])
         self.sex = sex if sex in plan.SEX_NOTE else 'male'
@@ -34,6 +34,9 @@ class Job:
         # 'angled': sitting at a slight angle (experiment for girls: the near legs hide the belly)
         self.sit_style = 'angled' if sit_style == 'angled' else 'front'
         self.sit_image = sit_image   # test runs: the owner's picked sitting image is used as try 1 (no image made)
+        # 'one_go': lie down + fall asleep come from ONE video, cut in two (plan.ONE_GO_PROMPT)
+        self.one_go = sleep_style == 'one_go'
+        self._one_go = {}     # lie_sleep video path -> (decoded frames, stats, cut frame)
         self.rows = rows or plan.ROWS
         self.max_retries, self.workers = max_retries, workers
         # owner's "send back for a re-make" (approve page): which parts to make again, their notes, and which round
@@ -595,8 +598,39 @@ class Job:
         self.still['sleep'] = sleep
         Image.fromarray(self.still['sleep']).save(f'{self.pet}/stills/sleep.webp', quality=90, method=6)
 
+    def _one_try(self, item, fn):
+        """Run fn once and record its QA (for parts that can't be retried on their own)."""
+        result, problems, metrics = fn(1)
+        self.record(item, 1, problems, metrics)
+        return result
+
+    def one_go_target(self):
+        """Sleep in one go: the end image of the sit -> sleep video, an edit of the green lying image to asleep."""
+        def attempt_fn(attempt):
+            p = self.gen_image('sleep_target', plan.SLEEP_EDIT, [f'{self.kfdir}/kf_lie.png'], attempt)
+            k, st = media.key_file(p)
+            problems = media.keyframe_ok(st)
+            if not self.is_lying(k):
+                problems.append('not lying down')
+            return k, problems, st
+        k = self.with_retries('sleep target', attempt_fn)
+        self.kf['sleep_target'] = k
+        media.save_green(k, f'{self.kfdir}/kf_sleep_target.png')
+
+    def one_go_frames(self, attempt):
+        """Sleep in one go: (video path, frames, stats, cut) of the sit -> lie -> sleep video for this try."""
+        src = self.gen_video('lie_sleep', plan.ONE_GO_PROMPT, 'kf_sit', 'kf_sleep_target', plan.ONE_GO_SECONDS, attempt)
+        if src not in self._one_go:
+            frames, stats = media.decode_keyed(src, low=True)
+            self._one_go[src] = (frames, stats, media.one_go_split(frames))
+        return (src,) + self._one_go[src]
+
     def action(self, key):
         first, last, seconds, prompt, opts = plan.ACTIONS[key]
+        if self.one_go and key in ('lie_down', 'fall_asleep'):
+            if key == 'lie_down':
+                self.one_go_target()
+            opts = {k: v for k, v in opts.items() if k != 'sleep_edit'}   # sleeping = the video's own last frame
         if self.species == 'cat' and key in plan.CAT_ACTIONS:      # cats meow and purr (all seated: belly-safe)
             prompt = plan.CAT_ACTIONS[key]
         elif self.sex == 'female' and key in plan.FEMALE_ACTIONS:
@@ -611,8 +645,19 @@ class Job:
             self.sleep_pose()
 
         def attempt_fn(attempt):
-            src = self.gen_video(key, prompt, first, last, seconds, attempt)
-            frames, stats = media.decode_keyed(src, low=opts.get('low', False), wide=opts.get('wide', False))
+            cut_problem = []
+            if self.one_go and key in ('lie_down', 'fall_asleep'):
+                if key == 'lie_down':
+                    src, frames, stats, cut = self.one_go_frames(attempt)
+                else:       # the same video lie_down kept, from the cut on (nothing new is made)
+                    src, (frames, stats, cut) = self.one_go_src, self._one_go[self.one_go_src]
+                if cut is None:
+                    cut_problem = ['never lies down before falling asleep']
+                    cut = int(0.45 * len(frames))
+                frames, stats = (frames[:cut + 1], stats[:cut + 1]) if key == 'lie_down' else (frames[cut:], stats[cut:])
+            else:
+                src = self.gen_video(key, prompt, first, last, seconds, attempt)
+                frames, stats = media.decode_keyed(src, low=opts.get('low', False), wide=opts.get('wide', False))
             tinted = 0
             if (self.hq(key) or 'hq' in os.path.basename(src).split('@')[-1]) and 'sit' in self.still:
                 # Seedance 2.5's green cast, removed BEFORE a resting pose is taken from the clip (Tess, Nov 20:
@@ -658,7 +703,7 @@ class Job:
                                      max_zoom=plan.MAX_ZOOM.get(key, plan.MAX_ZOOM_DEFAULT),
                                      max_growth=plan.MAX_GROWTH.get(key),
                                      max_edge=plan.MAX_EDGE.get(key, 0.02),
-                                     max_bottom=plan.MAX_BOTTOM.get(key, 0.05)) + problems_extra
+                                     max_bottom=plan.MAX_BOTTOM.get(key, 0.05)) + problems_extra + cut_problem
             return (src, fixed, pose_k), problems, metrics
         if key == 'stand' and self.sex == 'female' and self.species != 'cat':
             # girls do a play bow (facing the camera, chest down: the belly stays hidden). The hind-legs Stand showed
@@ -667,8 +712,12 @@ class Job:
             prompt = plan.FEMALE_STAND_FALLBACK
             src, fixed, pose_k = self.with_retries('stand (play bow)', attempt_fn, video=True)
             self.stand_bow = True
+        elif self.one_go and key == 'fall_asleep':     # nothing to retry: it is the rest of lie_down's video
+            src, fixed, pose_k = self._one_try(key, attempt_fn)
         else:
             src, fixed, pose_k = self.with_retries(key, attempt_fn, video=True)
+        if self.one_go and key == 'lie_down':
+            self.one_go_src = src
         if derive:     # the chosen clip defines the resting pose the next clips start from
             self.kf[f'{derive}_end'] = pose_k
             media.save_green(pose_k, f'{self.kfdir}/kf_{derive}_end.png')
