@@ -365,6 +365,9 @@ the droplet's /etc/sidekicks.env, and this cloud environment's network secrets. 
   v2 (Dec 26) still slept with the head up (eyes closed, lying with the head raised), so `sleep_style` = 'one_go_lie': only
   lie_down comes from the one-go video; fall_asleep is the usual clip from where it ended to the SLEEP_EDIT (head down,
   checked: the last frame must be lower than the first), then sleep_loop / wake_up from that pose. Peaches uses it.
+- Wake-up / get-up snaps (Peaches, Dec 26: Seedance 2.5 rose big and close, then JUMPED to the small sitting key frame in one
+  frame, 3 tries in a row): `media.cut_end_snap` finds that jump, the clip keeps the smooth part, correct_clip eases her
+  onto the sitting still while she moves (spread) and the last 0.4 s is pinned to the still. Free, no new video.
 - No Lie down (owner, Dec 26, Peaches): manifest `noLie` (order.json `no_lie`) hides Lie down from the app menu and Try-it,
   the player never lies down on its own (wag instead) and an old 'lie' action means sleep. Sleep still plays
   lie_down -> fall_asleep, which reads as one movement. Needs an app build (Mac DMG / Windows) to reach installed apps.
