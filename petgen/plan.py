@@ -53,6 +53,22 @@ GREEN_LIE = ("Same {species} as in the first image, photorealistic, same camera 
              "same lighting. It is now lying down on its belly in a relaxed sphinx pose, front legs stretched forward, "
              "head up, awake, looking straight into the camera, mouth closed, whole body inside the frame, centred. " + GREEN_BG)
 
+# Which way the pet lies (order.json lie_side, owner's choice per pet, Dec 26): 'right' = head and front legs on the left
+# of the picture, body and rear toward the right, like Chewie. Peaches sits angled with her body toward the right, but
+# lay down turning the other way (rear left), so every lie / sleep / get-up video had to turn her right round.
+SIDE_WORDS = {'right': ('left', 'right'), 'left': ('right', 'left')}
+LIE_SIDE_IMAGE = (" It lies at a three-quarter angle: its head and front legs are on the {head} side of the picture and its "
+                  "body and back legs stretch toward the {rear} side, chest and face toward the camera.")
+LIE_SIDE_VIDEO = (" As it lies down its rear settles toward the {rear} side of the picture, the same side its body already "
+                  "angles toward while sitting, with its head and front legs on the {head} side, chest and face toward the camera.")
+LIE_SIDE_SLEEP = " It stays lying the same way, head on the {head} side of the picture and body toward the {rear} side."
+
+
+def lie_side_note(template, side):
+    head, rear = SIDE_WORDS[side]
+    return template.replace('{head}', head).replace('{rear}', rear)
+
+
 # The sleeping pose is an EDIT of the pet's actual lying frame (end of lie_down), so it
 # keeps the same scale and spot (measuring head size across poses is unreliable: ears fold).
 SLEEP_EDIT = ("Edit this photo. Keep the same {species} with the same markings, in exactly the same spot, at exactly "

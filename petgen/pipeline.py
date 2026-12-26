@@ -24,7 +24,7 @@ ROOT = os.path.dirname(HERE)
 class Job:
     def __init__(self, name, photos, out, provider, uploader, species='dog', actions=None, rows=None,
                  max_retries=2, workers=6, log=print, tail='yes', sex='male', redo=None, redo_history=None,
-                 sit_style='front', sit_image=None, sleep_style=None, no_lie=False):
+                 sit_style='front', sit_image=None, sleep_style=None, lie_side=None, no_lie=False):
         self.name, self.species, self.photos_in = name, species, photos
         self.tail = plan.TAILS.get(tail, plan.TAILS['yes'])
         self.sex = sex if sex in plan.SEX_NOTE else 'male'
@@ -39,6 +39,7 @@ class Job:
         # the head-down sleep edit (Peaches, Dec 26: the one-go video slept with her head up, twice)
         self.one_go = sleep_style in ('one_go', 'one_go_lie')
         self.one_go_keys = ('lie_down',) if sleep_style == 'one_go_lie' else ('lie_down', 'fall_asleep')
+        self.lie_side = lie_side if lie_side in plan.SIDE_WORDS else None   # which way it lies (owner, per pet)
         self.no_lie = bool(no_lie)   # owner's choice per pet: no separate Lie down (manifest noLie)
         self._one_go = {}     # lie_sleep video path -> (decoded frames, stats, cut frame)
         self.rows = rows or plan.ROWS
@@ -317,6 +318,8 @@ class Job:
         for key, ref_names, prompt in plan.image_items():
             if key == 'green_sit' and self.sit_style == 'angled':
                 prompt = plan.GREEN_SIT_ANGLED
+            if key == 'green_lie' and self.lie_side:
+                prompt = prompt.replace(plan.GREEN_BG, plan.lie_side_note(plan.LIE_SIDE_IMAGE, self.lie_side) + ' ' + plan.GREEN_BG)
             def ref_paths():
                 ps = []
                 for r in ref_names:
@@ -645,6 +648,10 @@ class Job:
             prompt = prompt + plan.ANGLED_ENDS[key]
         elif key == 'wake_up':        # a small stretch, camera further back: the paws stay in the frame
             prompt = prompt + plan.WAKE_STRETCH
+        if self.lie_side and key == 'lie_down':
+            prompt = prompt + plan.lie_side_note(plan.LIE_SIDE_VIDEO, self.lie_side)
+        elif self.lie_side and key in ('fall_asleep', 'sleep_loop'):
+            prompt = prompt + plan.lie_side_note(plan.LIE_SIDE_SLEEP, self.lie_side)
         end_name = plan.ACTION_END_STILL.get(key, 'sit')
         derive = opts.get('derive')
         if opts.get('sleep_edit'):
