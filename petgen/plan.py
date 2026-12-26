@@ -325,10 +325,25 @@ def est_cost(cost):
 # (and the customer's installed app, unchanged) plays Lie down -> Fall asleep as one unbroken movement. The lying pose is
 # taken from the cut frame, the sleeping pose from the last frame; get_up / sleep_loop / wake_up start from them.
 ONE_GO_SECONDS = 10
-ONE_GO_PROMPT = ("The {species} lies down and falls asleep in one smooth, continuous movement. From sitting it lowers itself "
+ONE_GO_PROMPT_V1 = ("The {species} lies down and falls asleep in one smooth, continuous movement. From sitting it lowers itself "
                  "onto its belly, turning its body only partly as it goes down, and settles lying at a three-quarter angle "
                  "to the camera (chest and face toward the camera, rear further back) with its back legs tucked to one side "
                  "and its front legs resting on the floor in front of its chest. It rests there calmly for a moment with its "
                  "head up, looking at the camera. Then it gets sleepy: it yawns, its eyelids get heavy, it lowers its head, "
                  "rests its chin on its front paws and closes its eyes, falling asleep in the same spot and at the same "
                  "angle, ending exactly like the final frame. All four paws stay fully inside the frame the whole time.")
+
+# v2 (Dec 26): v1's Peaches yawned but kept her head up (never really asleep). Shorter rest, explicit sleeping end.
+ONE_GO_PROMPT = ("The {species} lies down and falls asleep in one smooth, continuous movement. From sitting it lowers itself "
+                 "onto its belly, turning its body only partly as it goes down, and settles lying at a three-quarter angle "
+                 "to the camera (chest and face toward the camera, rear further back) with its back legs tucked to one side "
+                 "and its front legs resting on the floor in front of its chest. Straight away it gets sleepy: it yawns, its "
+                 "eyelids droop, and it slowly lowers its head all the way down until its chin rests flat on its front paws, "
+                 "then closes its eyes fully and sleeps deeply. For the last two seconds it lies completely still, fast "
+                 "asleep with its head down on its paws, exactly like the final frame. All four paws stay fully inside the "
+                 "frame the whole time.")
+# pets without Lie down (manifest noLie): waking goes straight from lying into a sit, so the pet never stands on all
+# fours (Peaches's wake-up stood up, her head left the top of the frame and her belly showed)
+NO_STAND_WAKE = (" It stays low the whole time: after a small stretch of its front legs forward along the floor, it pushes up "
+                 "on its front legs straight into a sitting position, its back legs staying tucked underneath; it never "
+                 "stands up on all four legs. The camera is far enough back that the whole {species} stays inside the frame.")
