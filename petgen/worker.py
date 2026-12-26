@@ -211,6 +211,10 @@ def make(oid):
         # they already have. Test runs: experiment.rows = 'lite' -> 3.
         made_before = o.get('remake') or o.get('remake_history') or o.get('made_at')
         o['head_rows'] = '3' if (o.get('experiment') or {}).get('rows') == 'lite' else ('5' if made_before else '4')
+    if 'lie_side' not in o and o.get('sit_style') == 'angled' and not (o.get('remake') or o.get('remake_history') or o.get('made_at')):
+        # new angled girls lie with the body toward the right like they sit (owner, Dec 26, after Peaches: smoother lie
+        # down / wake-up). Saved on the order; pets made before keep their lie (changing it resizes the pet = full remake).
+        o['lie_side'] = 'right'
     put_order(o)
 
     d = os.path.join(WORK, oid)
