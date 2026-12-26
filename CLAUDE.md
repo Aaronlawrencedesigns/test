@@ -365,6 +365,9 @@ the droplet's /etc/sidekicks.env, and this cloud environment's network secrets. 
   v2 (Dec 26) still slept with the head up (eyes closed, lying with the head raised), so `sleep_style` = 'one_go_lie': only
   lie_down comes from the one-go video; fall_asleep is the usual clip from where it ended to the SLEEP_EDIT (head down,
   checked: the last frame must be lower than the first), then sleep_loop / wake_up from that pose. Peaches uses it.
+- Lying side (owner, Dec 26, Peaches): order.json `lie_side` = 'right' | 'left' (Job lie_side) adds `plan.LIE_SIDE_*`
+  notes to the green lying image, lie_down, fall_asleep and sleep_loop: 'right' = head on the left of the picture, body
+  toward the right, like Chewie. Peaches sits angled with her body toward the right but lay down turning the other way.
 - No Lie down (owner, Dec 26, Peaches): manifest `noLie` (order.json `no_lie`) hides Lie down from the app menu and Try-it,
   the player never lies down on its own (wag instead) and an old 'lie' action means sleep. Sleep still plays
   lie_down -> fall_asleep, which reads as one movement. Needs an app build (Mac DMG / Windows) to reach installed apps.
