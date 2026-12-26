@@ -338,6 +338,21 @@ def iou(a, b):
     return float((A & B).sum() / max(1, (A | B).sum()))
 
 
+def cut_end_snap(frames, min_frac=0.5, jump=0.2):
+    """Index of the last frame before the video model JUMPS to its final key frame, or None. Seedance 2.5 sometimes
+    can't reach the last image smoothly and cuts to it in one frame (Peaches's wake_up, Dec 26, three tries: she rose
+    big and close, then snapped to the small sit, half the size). Looks in the second half of the clip for one frame
+    where the pet's area changes by more than `jump` and stays near the final area afterwards. Dropping the frames
+    from the snap on lets correct_clip ease the pet onto the end still while it still moves (no new video)."""
+    n = len(frames)
+    area = np.array([float((f[..., 3] > 128).sum()) for f in frames]) + 1.0
+    for i in range(max(1, int(min_frac * n)), n - 1):
+        if abs(area[i + 1] - area[i]) / area[i] > jump and \
+                np.all(np.abs(area[i + 1:] - area[-1]) / area[-1] < 0.1) and abs(area[i] - area[-1]) / area[-1] > jump:
+            return i
+    return None
+
+
 def correct_clip(frames, start_still=None, end_still=None, spread=False, ramp=1.0, fps=24, hold=False):
     """Ease framing drift so the clip starts/ends exactly on the stills.
     spread: spend the correction while the subject moves (no visible shrink at the end).

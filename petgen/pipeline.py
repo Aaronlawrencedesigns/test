@@ -652,6 +652,7 @@ class Job:
 
         def attempt_fn(attempt):
             cut_problem = []
+            snap = None
             if self.one_go and key in self.one_go_keys:
                 if key == 'lie_down':
                     src, frames, stats, cut = self.one_go_frames(attempt)
@@ -668,6 +669,9 @@ class Job:
             else:
                 src = self.gen_video(key, prompt, first, last, seconds, attempt)
                 frames, stats = media.decode_keyed(src, low=opts.get('low', False), wide=opts.get('wide', False))
+                snap = media.cut_end_snap(frames) if key in ('wake_up', 'get_up') else None
+                if snap is not None:     # the video jumped to its last key frame: keep the smooth part (eased below)
+                    frames, stats = frames[:snap + 1], stats[:snap + 1]
                 if self.one_go and key == 'fall_asleep':     # 'one_go_lie': this clip must really put the head down
                     h = lambda f: media.bbox(f)[3] - media.bbox(f)[1]
                     if h(frames[-1]) > 0.9 * h(frames[0]):
@@ -687,8 +691,11 @@ class Job:
                     problems_extra.append(f'does not end {"lying down" if derive == "lie" else "asleep, lying down"}')
             else:
                 end_still = self.still.get(end_name) if end_name else None
-            fixed, metrics = media.correct_clip(frames, start_still, end_still, spread=opts.get('spread', False), ramp=opts.get('ramp', 1.0),
-                                                  hold=opts.get('wide', False))
+            fixed, metrics = media.correct_clip(frames, start_still, end_still, spread=opts.get('spread', False) or snap is not None,
+                                                  ramp=opts.get('ramp', 1.0), hold=opts.get('wide', False))
+            if snap is not None and end_still is not None:
+                fixed = media.pin_ends(fixed, None, end_still, 0.0, 0.4)
+                metrics['end_snap_cut'] = f'frame {snap}'
             if self.sex == 'female' and key in plan.REST_CLIPS and self.rest_fix:
                 fixed, n = self.patch_rest(fixed)
                 metrics['belly_patched'] = f'{n} frames'
