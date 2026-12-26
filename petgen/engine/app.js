@@ -295,6 +295,7 @@
     if (r < 0.35) act('wag', false);
     else if (r < 0.55) act('puppy', false);
     else if (r < 0.7) act('stand', false);
+    else if (PET.noLie) act('wag', false);   // (pets without Lie down: they only lie down on the way to sleep)
     else act('lie', false).then(() => { S.lieUntil = performance.now() + rand(5000, 10000); });
   }
 
@@ -394,6 +395,7 @@
     }
     S.napping = false;
     if (name === 'feed') return showTray();
+    if (name === 'lie' && PET.noLie) name = 'sleep';   // (an older menu: pets without Lie down go to sleep)
     S.stayAsleep = name === 'sleep'; // chosen sleep lasts until another action is chosen
     S.userLie = name === 'lie';       // chosen lie-down: stays down 20 s, then gets up once the mouse moves
     S.lieUntil = 0;
