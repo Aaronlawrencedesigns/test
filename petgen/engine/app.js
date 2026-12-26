@@ -422,7 +422,9 @@
   // Pages can place the tray differently (dogApi.trayLift: gap above the ears x his width;
   // dogApi.trayAlign 'right': at the right edge instead of over his head).
   const LIFT = typeof api.trayLift === 'number' ? api.trayLift : TRAY_LIFT;
-  if (LIFT !== TRAY_LIFT) tray.style.bottom = `calc(${(1 - EAR_TOP) * 100}vw + 6px + ${LIFT * 100}vw)`;
+  // always from this pet's ear height (the CSS assumes Chunky's 0.30: on pets with lower ears the tray stood higher
+  // than fitTray asked room for and its top was cut off, e.g. Peaches, Dec 26)
+  tray.style.bottom = `calc(${(1 - EAR_TOP) * 100}vw + 6px + ${LIFT * 100}vw)`;
   if (api.trayAlign === 'right') tray.classList.add('align-right');
   function showTray(on = !trayOpen()) {
     tray.classList.toggle('show', on);
